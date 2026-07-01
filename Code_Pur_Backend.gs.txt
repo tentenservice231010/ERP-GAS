@@ -1,0 +1,524 @@
+// ==========================================
+// 📦 開啟訂貨管理系統 (預設為小視窗主選單)
+// ==========================================
+function showPurchaseManagerDialog() {
+  const html = HtmlService.createTemplateFromFile('Pur_Index')
+      .evaluate()
+      .setWidth(380)  
+      .setHeight(600); 
+  SpreadsheetApp.getUi().showModalDialog(html, '📦 訂貨管理系統'); 
+}
+
+// ==========================================
+// 🔍 提取特定廠商的未到貨明細 (修改模式用)
+// ==========================================
+function getPurchasesForModify(vendor) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('進銷存貨');
+  const lastRow = Math.max(5, sheet.getLastRow());
+  const data = sheet.getRange("A5:I" + lastRow).getValues();  
+  let items = [];
+  let arrivalDate = "";
+  
+  data.forEach(row => {
+    // 條件：廠商相符 且 I欄包含「請提供貨號」
+    if (row[0] === vendor && String(row[8]).includes("請提供貨號")) {
+      // 抓取第一筆資料的到貨日期 (G欄 = 索引 6)
+      if (!arrivalDate && row[6]) {
+        if (row[6] instanceof Date) {
+          arrivalDate = Utilities.formatDate(row[6], Session.getScriptTimeZone(), "yyyy-MM-dd");
+        } else {
+          arrivalDate = row[6].toString().replace(/\//g, '-'); 
+        }
+      }
+      
+      items.push({
+        cat: row[1] ? row[1].toString().trim() : "",
+        name: row[2] ? row[2].toString().trim() : "",
+        spec: row[3] ? row[3].toString().trim() : "",
+        pkg: row[4] ? row[4].toString().trim() : "",
+        expiry: (row[5] instanceof Date) ? Utilities.formatDate(row[5], Session.getScriptTimeZone(), "yyyy-MM-dd") : (row[5] || ""),
+        qty: Number(row[7]) || 0
+      });
+    }
+  });
+  
+  return { arrivalDate: arrivalDate, items: items };
+}
+
+// ==========================================
+// 🚀 寫入訂貨資料（包含動態增刪列與公式複製功能）
+// ==========================================
+function submitPurchaseData(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('進銷存貨');
+
+  const lastRow = Math.max(5, sheet.getLastRow());
+  const data = sheet.getRange("A5:I" + lastRow).getValues();
+  let targetRowIndices = []; 
+  
+  // 🌟 判斷防護：如果是「修改模式」，才去抓舊資料準備覆寫；如果是「新增模式」，跳過此步驟保護舊資料不被刪除！
+  if (payload.mode === 'MODIFY') {
+    for (let i = 0; i < data.length; i++) {
+      if (data[i][0] === payload.vendor && String(data[i][8]).includes("請提供貨號")) {
+        targetRowIndices.push(i + 5); 
+      }
+    }
+  }
+  
+  const newItemsCount = payload.items.length;
+  const oldItemsCount = targetRowIndices.length;
+  let lastOperatedRow; 
+
+  if (oldItemsCount > 0) {
+    lastOperatedRow = targetRowIndices[0] - 1; 
+  } else {
+    // 新增模式必定走這裡：尋找最底部的空白列往下加
+    let startRow = 5;
+    const colAData = sheet.getRange("A5:A" + Math.max(5, sheet.getLastRow() + 1)).getValues();
+    for (let j = 0; j < colAData.length; j++) {
+      if (colAData[j][0] === "") break;
+      startRow++;
+    }
+    lastOperatedRow = startRow - 1; 
+  }
+
+  for (let i = 0; i < newItemsCount; i++) {
+    const item = payload.items[i];
+
+    const rowData = [
+      [payload.vendor, item.cat, item.name, item.spec, item.pkg, item.expiry, payload.arrival, item.qty]
+    ];
+    
+    if (i < oldItemsCount) {
+      const currentRow = targetRowIndices[i];
+      sheet.getRange(currentRow, 1, 1, 8).setValues(rowData);
+      lastOperatedRow = currentRow;       
+    } else {
+      const newRow = lastOperatedRow + 1;
+      sheet.insertRowAfter(lastOperatedRow);       
+      sheet.getRange(newRow, 1, 1, 8).setValues(rowData);      
+
+      const sourceFormulaRange0 = sheet.getRange(lastOperatedRow, 9, 1, 4);
+      const targetFormulaRange0 = sheet.getRange(newRow, 9, 1, 4);
+      sourceFormulaRange0.copyTo(targetFormulaRange0, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+
+      const sourceFormulaRange1 = sheet.getRange(lastOperatedRow, 20, 1, 11);
+      const targetFormulaRange1 = sheet.getRange(newRow, 20, 1, 11);
+      sourceFormulaRange1.copyTo(targetFormulaRange1, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+      
+      const sourceFormulaRange2 = sheet.getRange(lastOperatedRow, 36, 1, 10);
+      const targetFormulaRange2 = sheet.getRange(newRow, 36, 1, 10);
+      sourceFormulaRange2.copyTo(targetFormulaRange2, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+      
+      lastOperatedRow = newRow; 
+    }
+  }
+  
+  if (oldItemsCount > newItemsCount) {
+    for (let i = oldItemsCount - 1; i >= newItemsCount; i--) {
+      sheet.deleteRow(targetRowIndices[i]);
+    }
+  }
+
+  // 🌟 關鍵修復 4：寫入完成後，強制讓試算表計算公式！這樣 I 欄才會順利產出"請提供貨號"，JPG 才不會空白！
+  SpreadsheetApp.flush();
+  
+  // ====== 以下為自動填寫「進貨單據」與背景匯出邏輯 ======
+  const receiptSheet = ss.getSheetByName('進貨單據');
+  let downloadLink = "";
+
+  if (receiptSheet) {
+    receiptSheet.showSheet();
+    SpreadsheetApp.flush(); 
+
+    receiptSheet.getRange('D3').setValue(payload.vendor);
+
+    const inventoryData = sheet.getRange("A5:I" + Math.max(5, sheet.getLastRow())).getValues();
+    let targetIValue = "";    
+    for (let i = 0; i < inventoryData.length; i++) {
+      if (inventoryData[i][0] === payload.vendor && String(inventoryData[i][8]).includes("請提供貨號")) {
+        targetIValue = inventoryData[i][8];
+        break; 
+      }
+    }
+
+    receiptSheet.getRange('J3').setValue(targetIValue);
+    if (typeof checkVstackBlank === 'function') checkVstackBlank();
+    SpreadsheetApp.flush();
+
+    try {
+      const exportSettings = { format: 'jpg', targetSheet: '進貨單據' };
+      if (typeof processPdfExport === 'function') {
+        const exportResult = processPdfExport(exportSettings);
+        if (exportResult && exportResult.downloadUrl) {
+          downloadLink = exportResult.downloadUrl;
+        }
+      }
+    } catch (e) {
+      Logger.log("匯出失敗：" + e.message);
+    }
+    
+    if (typeof checkVstackBlank === 'function') checkVstackBlank();
+    receiptSheet.hideSheet();
+  }
+
+  return {
+    message: "✅ 訂貨單已成功儲存並匯出。",
+    downloadUrl: downloadLink
+  };
+}
+
+// ==========================================
+// 🗑️ 刪除待補貨資料 (由下往上安全刪除)
+// ==========================================
+function deletePendingPurchaseOrders(vendor) {
+  if (!vendor) return { success: false, message: "未指定廠商" };
+  
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('進銷存貨');
+  const lastRow = Math.max(5, sheet.getLastRow());
+  const data = sheet.getRange("A5:I" + lastRow).getValues();
+  let deleteCount = 0;
+
+  for (let i = data.length - 1; i >= 0; i--) {
+    if (data[i][0] === vendor && String(data[i][8]).includes("請提供貨號")) {
+      sheet.deleteRow(i + 5); 
+      deleteCount++;
+    }
+  }
+
+  if (deleteCount === 0) {
+    return { success: false, message: "找不到該廠商的待補貨資料。" };
+  } else {
+    return { success: true, message: `✅ 成功永久刪除 ${deleteCount} 筆待補貨資料！` };
+  }
+}
+
+// ==========================================
+// 📅 取得進銷存貨「未結帳」的廠商與清單
+// ==========================================
+function getPurchaseClosingData() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('進銷存貨');
+  if (!sheet) return { vendors: [], rawData: [] };
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 5) return { vendors: [], rawData: [] };
+
+  const data = sheet.getRange(5, 1, lastRow - 4, 13).getValues(); 
+  let vendors = new Set();
+  let rawData = [];
+
+  data.forEach(row => {
+    const vendor = row[0] ? row[0].toString().trim() : ""; // A欄
+    const rawPurDate = row[6]; // G欄
+    const idValue = row[8] ? row[8].toString().trim() : ""; // I欄 (進貨單號/貨號)
+    const origAmt = parseFloat(row[10]) || 0; // K欄
+    const newAmt = parseFloat(row[11]) || 0;  // L欄
+    const closingDate = row[12]; // M欄 (結帳日)
+
+    // 條件：有廠商、尚未填寫結帳日、且已有進貨單號 (非"請提供貨號")
+    if (vendor && !closingDate && idValue && !String(idValue).includes("請提供貨號")) {
+      vendors.add(vendor);
+      let purDateTs = (rawPurDate instanceof Date) ? rawPurDate.getTime() : 0;
+      rawData.push({ vendor, shipNo: idValue, purDateTs, origAmt, newAmt });
+    }
+  });
+
+  return { vendors: Array.from(vendors).sort(), rawData: rawData };
+}
+
+// ==========================================
+// ✍️ 執行寫入結帳日期
+// ==========================================
+function processPurchaseClosingUpdate(selectedIds, newClosingDate) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('進銷存貨');
+  const lastRow = sheet.getLastRow();
+  const rangeID = sheet.getRange(5, 9, lastRow - 4, 1);    // I欄
+  const rangeClosing = sheet.getRange(5, 13, lastRow - 4, 1); // M欄
+  const valuesID = rangeID.getValues();
+  const valuesClosing = rangeClosing.getValues();
+
+  let updateCount = 0;
+  for (let i = 0; i < valuesID.length; i++) {
+    const currentId = valuesID[i][0].toString().trim();
+    if (selectedIds.includes(currentId)) {
+      valuesClosing[i][0] = newClosingDate; 
+      updateCount++;
+    }
+  }
+
+  if (updateCount > 0) {
+    rangeClosing.setValues(valuesClosing); 
+    return `✅ 成功！已為 ${updateCount} 筆單據更新結帳日。`;
+  }
+  return "❌ 未找到匹配資料。";
+}
+
+// ==========================================
+// 更新寄送貨號
+// ==========================================
+
+function showUpdateShipNoDialog() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  // 改為從 UpdateShipNo.html 讀取
+  const htmlOutput = HtmlService.createHtmlOutputFromFile('UpdateShipNo')
+    .setWidth(500)
+    .setHeight(600);
+  SpreadsheetApp.getUi().showModalDialog(htmlOutput, '📦 更新寄送貨號');
+}
+
+// 取得聯動選單資料：廠商 -> 日期 -> 貨號 (過濾"請提供貨號")
+function getUpdateShipNoData() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('進銷存貨');
+  const lastRow = sheet.getLastRow();
+  const startRow = 5;
+  if (lastRow < startRow) return {};
+  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, 9).getValues();
+  let tree = {};
+
+  data.forEach(row => {
+    const vendor = row[0].toString().trim();      // A
+    const rawDate = row[6];                       // G
+    const shipNo = row[8].toString().trim();      // I
+
+    if (vendor && shipNo.includes("請提供貨號")) {
+      let dateStr = "無日期";
+      if (rawDate instanceof Date) {
+        dateStr = Utilities.formatDate(rawDate, Session.getScriptTimeZone(), "yyyy/MM/dd");
+      }
+
+      if (!tree[vendor]) tree[vendor] = {};
+      if (!tree[vendor][dateStr]) tree[vendor][dateStr] = [];
+      
+      if (!tree[vendor][dateStr].includes(shipNo)) {
+        tree[vendor][dateStr].push(shipNo);
+      }
+    }
+  });
+  return tree;
+}
+
+// 執行更新邏輯：將新貨號寫入 S 欄
+function processShipNoUpdate(oldShipNo, newShipNoValue) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('進銷存貨');
+  const lastRow = sheet.getLastRow();
+  const startRow = 5;  
+  if (!newShipNoValue) throw new Error("請輸入新的貨號");
+
+  const rangeI = sheet.getRange(startRow, 9, lastRow - startRow + 1, 1);
+  const valuesI = rangeI.getValues();
+  const rangeS = sheet.getRange(startRow, 19, lastRow - startRow + 1, 1);
+  const valuesS = rangeS.getValues();
+
+  let updateCount = 0;
+  for (let i = 0; i < valuesI.length; i++) {
+    if (valuesI[i][0].toString().trim() === oldShipNo) {
+      valuesS[i][0] = newShipNoValue;
+      updateCount++;
+    }
+  }
+
+  if (updateCount > 0) {
+    rangeS.setValues(valuesS);
+    return `✅ 更新成功！已將 ${updateCount} 筆資料更新為：${newShipNoValue}`;
+  } else {
+    return "❌ 找不到匹配的原始貨號。";
+  }
+}
+
+// ==========================================
+// 🚚 取得聯動選單資料：廠商 -> 日期 -> 貨號 (過濾"請提供貨號")
+// ==========================================
+function getUpdateShipNoData() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('進銷存貨');
+  const lastRow = sheet.getLastRow();
+  const startRow = 5;
+  if (lastRow < startRow) return {};
+  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, 9).getValues();
+  let tree = {};
+
+  data.forEach(row => {
+    const vendor = row[0].toString().trim();      // A
+    const rawDate = row[6];                       // G
+    const shipNo = row[8].toString().trim();      // I
+
+    if (vendor && shipNo.includes("請提供貨號")) {
+      let dateStr = "無日期";
+      if (rawDate instanceof Date) {
+        dateStr = Utilities.formatDate(rawDate, Session.getScriptTimeZone(), "yyyy/MM/dd");
+      }
+
+      if (!tree[vendor]) tree[vendor] = {};
+      if (!tree[vendor][dateStr]) tree[vendor][dateStr] = [];
+      
+      if (!tree[vendor][dateStr].includes(shipNo)) {
+        tree[vendor][dateStr].push(shipNo);
+      }
+    }
+  });
+  return tree;
+}
+
+// ==========================================
+// 🚚 執行更新邏輯：將新貨號寫入 S 欄
+// ==========================================
+function processShipNoUpdate(oldShipNo, newShipNoValue) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('進銷存貨');
+  const lastRow = sheet.getLastRow();
+  const startRow = 5;  
+  if (!newShipNoValue) throw new Error("請輸入新的貨號");
+
+  const rangeI = sheet.getRange(startRow, 9, lastRow - startRow + 1, 1);
+  const valuesI = rangeI.getValues();
+  const rangeS = sheet.getRange(startRow, 19, lastRow - startRow + 1, 1);
+  const valuesS = rangeS.getValues();
+
+  let updateCount = 0;
+  for (let i = 0; i < valuesI.length; i++) {
+    if (valuesI[i][0].toString().trim() === oldShipNo) {
+      valuesS[i][0] = newShipNoValue;
+      updateCount++;
+    }
+  }
+
+  if (updateCount > 0) {
+    rangeS.setValues(valuesS);
+    return `✅ 更新成功！已將 ${updateCount} 筆資料更新為：${newShipNoValue}`;
+  } else {
+    return "❌ 找不到匹配的原始貨號。";
+  }
+}
+
+// ==========================================
+// 🚀 系統啟動：獲取訂貨初始資料 (包含樹狀圖、成本、庫存、月訂量、貨號)
+// ==========================================
+function getPurchaseInitData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // --- 1. 建立下拉選單樹狀圖、成本對照表與貨號 ---
+  const itemSheet = ss.getSheetByName('商品登錄');
+  const data = itemSheet.getRange("AM2:BG" + Math.max(2, itemSheet.getLastRow())).getValues();
+  const tree = {}; 
+  const costMap = {}; 
+  const itemNumberMap = {}; 
+  
+  data.forEach(row => {
+    const status = row[0] ? row[0].toString().trim() : ""; 
+    const vendor = row[1] ? row[1].toString().trim() : ""; 
+    const cat = row[2] ? row[2].toString().trim() : "";    
+    const itemNo = row[3] ? row[3].toString().trim() : ""; // AP 欄 (貨號)
+    const name = row[4] ? row[4].toString().trim() : "";   
+    const spec = row[6] ? row[6].toString().trim() : "";   
+    
+    if (!vendor || !cat || !name || !spec) return;
+    if (status === "下架") return; 
+
+    // 建立貨號與成本字典
+    const itemKey = name + "|" + spec;
+    if (itemNo) itemNumberMap[itemKey] = itemNo;
+
+    let cost = 0;
+    if (vendor === "仙德曼") {
+      cost = Number(row[8]) || 0; 
+    } else {
+      cost = (row[11] !== "" && row[11] !== null) ? Number(row[11]) : (Number(row[9]) || 0); 
+    }
+    costMap[itemKey] = cost;
+
+    // 建立樹狀結構
+    if (!tree[vendor]) tree[vendor] = {};
+    if (!tree[vendor][cat]) tree[vendor][cat] = {};
+    if (!tree[vendor][cat][name]) tree[vendor][cat][name] = {};
+    if (!tree[vendor][cat][name][spec]) tree[vendor][cat][name][spec] = [];
+    
+    for (let i = 14; i <= 20; i++) {
+      const pkg = row[i];
+      if (pkg !== "" && pkg !== null && !tree[vendor][cat][name][spec].includes(pkg)) {
+        tree[vendor][cat][name][spec].push(pkg.toString().trim());
+      }
+    }
+  });
+
+  // --- 2. 建立庫存對照表 ---
+  const stockSheet = ss.getSheetByName('庫存統計');
+  const stockLastRow = stockSheet.getLastRow();
+  const stockLastCol = Math.max(5, stockSheet.getLastColumn()); 
+  const stockHeaders = stockSheet.getRange(1, 1, 1, stockLastCol).getValues()[0];
+  let stockData = [];
+  if (stockLastRow >= 4) {
+    stockData = stockSheet.getRange(4, 1, stockLastRow - 3, stockLastCol).getValues();
+  }
+  
+  const currentStockMap = {};
+  const currentStockExtraMap = {}; 
+  const vendorBaseCols = {}; 
+  
+  stockHeaders.forEach((header, index) => {
+    if (header !== "") vendorBaseCols[header.toString().trim()] = index; 
+  });
+
+  stockData.forEach(row => {
+    Object.keys(vendorBaseCols).forEach(vendor => {
+      const baseIdx = vendorBaseCols[vendor];
+      if (baseIdx + 4 < row.length) {
+        const name = row[baseIdx] ? row[baseIdx].toString().trim() : "";
+        const spec = row[baseIdx + 1] ? row[baseIdx + 1].toString().trim() : "";
+        const pkg = row[baseIdx + 2] ? row[baseIdx + 2].toString().trim() : "";
+        
+        let extra = "";
+        const rawExtra = row[baseIdx + 3];
+        if (rawExtra instanceof Date) {
+          extra = Utilities.formatDate(rawExtra, Session.getScriptTimeZone(), "yyyy/MM/dd");
+        } else if (rawExtra !== "" && rawExtra !== null) {
+          extra = rawExtra.toString().trim();
+        }
+        
+        const qty = Number(row[baseIdx + 4]) || 0;
+        
+        if (name && spec) {
+          const stockKey = vendor + "|" + name + "|" + spec + "|" + pkg;
+          currentStockMap[stockKey] = qty;
+          currentStockExtraMap[stockKey] = extra; 
+        }
+      }
+    });
+  });
+
+  // --- 🎯 3. 計算「進銷存貨」中的月訂貨量 ---
+  const historySheet = ss.getSheetByName('進銷存貨');
+  const historyLastRow = Math.max(5, historySheet.getLastRow());
+  const historyData = historySheet.getRange("A5:I" + historyLastRow).getValues();
+  const monthlyVolumeMap = {};
+  const thirtyDaysAgo = new Date();
+  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+  historyData.forEach(row => {
+    const vVendor = row[0] ? row[0].toString().trim() : "";
+    const vCat = row[1] ? row[1].toString().trim() : "";
+    const vName = row[2] ? row[2].toString().trim() : "";
+    const vSpec = row[3] ? row[3].toString().trim() : "";
+    const vPkg = row[4] ? row[4].toString().trim() : "";
+    const vDate = row[6]; 
+    const vQty = Number(row[7]) || 0; 
+    const vMemo = row[8] ? row[8].toString().trim() : ""; 
+
+    if (!vVendor || !vCat || !vName) return;
+    if (vMemo.includes("請提供貨號")) return;
+
+    if (vDate instanceof Date && vDate >= thirtyDaysAgo) {
+      const key = `${vVendor}|${vName}|${vSpec}|${vPkg}`;
+      if (!monthlyVolumeMap[key]) monthlyVolumeMap[key] = 0;
+      monthlyVolumeMap[key] += vQty;
+    }
+  });
+
+  // 打包全部資料回傳給前端
+  return { 
+    tree: tree, 
+    costMap: costMap, 
+    currentStockMap: currentStockMap, 
+    currentStockExtraMap: currentStockExtraMap, 
+    monthlyVolumeMap: monthlyVolumeMap, 
+    itemNumberMap: itemNumberMap
+  };
+}

@@ -1,0 +1,128 @@
+<script>
+  let db = {}; // 存放商品清單樹狀圖
+  let costMap = {}; // 存放成本
+  let currentStockMap = {}; // 存放庫存數量
+  let currentStockExtraMap = {}; // 存放效期或貨號
+  let monthlyVolumeMap = {}; // 存放月訂量
+  let itemNumberMap = {}; // 存放所有商品預設貨號
+  
+  let currentMode = 'ADD'; 
+  let isDbLoading = false;
+
+  window.onload = () => {
+    preloadPurchaseDb(); 
+  };
+
+  function preloadPurchaseDb(callback) {
+    if (Object.keys(db).length > 0) {
+      if (callback) callback();
+      return;
+    }
+    if (isDbLoading) return; 
+    
+    isDbLoading = true;
+    console.log("開始背景載入訂貨資料庫...");
+    
+    // 呼叫我們之前寫好的 getPurchaseInitData (稍後我們會確認這支後端 API)
+    google.script.run.withSuccessHandler(data => {
+      db = data.tree;
+      costMap = data.costMap;
+      currentStockMap = data.currentStockMap;
+      currentStockExtraMap = data.currentStockExtraMap;
+      monthlyVolumeMap = data.monthlyVolumeMap;
+      itemNumberMap = data.itemNumberMap;
+      
+      isDbLoading = false;
+      console.log("訂貨資料庫載入完成！");
+      populateVendorDropdowns(); 
+      if (callback) callback();
+    }).getPurchaseInitData();
+  }
+
+  // 填入所有畫面的廠商下拉選單
+  function populateVendorDropdowns() {
+    const vendorSelectors = ['vendor', 'modifyVendorSel', 'deleteVendorSel', 'ocVendorSel'];
+    vendorSelectors.forEach(id => {
+      const sel = document.getElementById(id);
+      if (sel && sel.options.length <= 1) {
+        sel.innerHTML = '<option value="">-選擇廠商-</option>';
+        Object.keys(db).sort().forEach(v => sel.add(new Option(v, v)));
+      }
+    });
+  }
+
+  // 返回主選單
+  function navToMenu() {
+    google.script.host.setWidth(380);  
+    google.script.host.setHeight(600); 
+    document.getElementById('landingMenu').style.display = 'block';
+    
+    const forms = ['main-form', 'modify-form', 'delete-form', 'closing-form', 'update-shipno-form'];
+    forms.forEach(id => {
+      const el = document.getElementById(id);
+      if(el) el.style.display = 'none';
+    });
+    
+    document.getElementById('loading').style.display = 'none';
+    currentMode = 'ADD'; 
+  }
+
+  // 前往新增訂貨 (開啟雙欄大視窗)
+  function navToAdd() {
+    google.script.host.setWidth(1600); 
+    google.script.host.setHeight(800); 
+    document.getElementById('landingMenu').style.display = 'none';
+    document.getElementById('main-form').style.display = 'block';
+    
+    currentMode = 'ADD';
+    // 預設日期更新
+    if (typeof updateArrivalDate === 'function') updateArrivalDate();
+    if (typeof resetItems === 'function') resetItems();
+    
+    if (Object.keys(db).length === 0) {
+      preloadPurchaseDb();
+    } else {
+      populateVendorDropdowns();
+    }
+  }
+
+  // 前往提取與修改訂貨 (先開啟選擇廠商小視窗)
+  function navToModify() {
+    google.script.host.setWidth(450);
+    google.script.host.setHeight(400);
+    document.getElementById('landingMenu').style.display = 'none';
+    document.getElementById('modify-form').style.display = 'block';
+    
+    currentMode = 'MODIFY';
+    preloadPurchaseDb();
+  }
+
+  // 前往刪除待補資料
+  function navToDelete() {
+    google.script.host.setWidth(450); 
+    google.script.host.setHeight(400); 
+    document.getElementById('landingMenu').style.display = 'none';
+    document.getElementById('delete-form').style.display = 'block';
+  }
+
+  // 前往更新結帳日期
+  function navToClosing() {
+    google.script.host.setWidth(550);
+    google.script.host.setHeight(750);
+    document.getElementById('landingMenu').style.display = 'none';
+    document.getElementById('closing-form').style.display = 'block';
+    
+    if (typeof initClosingForm === 'function') initClosingForm();
+  }
+
+  // 前往更新寄送貨號
+  function navToUpdateShipNo() {
+    google.script.host.setWidth(450); 
+    google.script.host.setHeight(480); 
+    document.getElementById('landingMenu').style.display = 'none';
+    document.getElementById('update-shipno-form').style.display = 'block';
+    
+    // 呼叫新畫面的初始化函數
+    if (typeof initUpdateShipNoForm === 'function') initUpdateShipNoForm();
+  }
+</script>

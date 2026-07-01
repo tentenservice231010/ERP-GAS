@@ -1,0 +1,128 @@
+<script>
+  // 刪除介面：搜尋過濾功能
+  function filterDeleteOrders() {
+    const keyword = document.getElementById('deleteSearch').value.toLowerCase();
+    const items = document.querySelectorAll('#deleteOrderList .checkbox-item');
+    items.forEach(item => {
+      const text = item.innerText.toLowerCase();
+      item.style.display = text.includes(keyword) ? 'flex' : 'none';
+    });
+  }
+
+  // 刪除介面：全選/取消全選
+  function toggleDeleteAll(checked) {
+    const items = document.querySelectorAll('#deleteOrderList .checkbox-item');
+    items.forEach(item => {
+      // 只有在畫面上顯示(符合搜尋條件)的項目才會被全選/取消全選
+      if (item.style.display !== 'none') {
+        item.querySelector('input[name="delOrderNo"]').checked = checked;
+      }
+    });
+  }
+
+  // 退貨申請：顯示/隱藏填寫區塊
+  function toggleReturnSection() {
+    const isChecked = document.getElementById('chkReturn').checked;
+    document.getElementById('returnSection').style.display = isChecked ? 'block' : 'none';
+  }
+
+  // 退貨申請：根據平台更新寄送方式選單
+  function updateReturnMethod() {
+    const p = document.getElementById('returnPlatform').value;
+    const sSel = document.getElementById('returnMethod');
+    sSel.innerHTML = '<option value="">-選擇方式-</option>';
+    if(p && db.shippingTree[p]) {
+      Object.keys(db.shippingTree[p]).forEach(m => sSel.add(new Option(m,m)));
+    }
+    updateReturnFee();
+  }
+
+  // 退貨申請：自動帶出資料庫設定的運費
+  function updateReturnFee() {
+    const p = document.getElementById('returnPlatform').value;
+    const m = document.getElementById('returnMethod').value;
+    const fee = (p && m && db.shippingTree[p][m]) ? db.shippingTree[p][m] : 0;
+    
+    document.getElementById('returnFeeVal').value = fee;
+    document.getElementById('returnFeeDisplay').innerText = fee > 0 ? "NT$" + fee : "NT$0";
+  }
+
+  // 宣告一個全域變數，用來記錄是否已經按過第一次按鈕
+  let isConfirmingDelete = false;
+
+  // 送出刪除與退貨請求 (極簡無彈窗版)
+  function submitDelete() {
+    const checkboxes = document.querySelectorAll('input[name="delOrderNo"]:checked');
+    const selectedNos = Array.from(checkboxes).map(cb => cb.value);
+    const btn = document.getElementById('btnDelete');
+    const msg = document.getElementById('deleteMsg');
+    const isReturn = document.getElementById('chkReturn').checked;
+
+    // --- 1. 驗證區塊 (將 alert 改為直接顯示在訊息區塊) ---
+    msg.style.color = "red"; // 預設錯誤訊息用紅色顯示
+
+    if (selectedNos.length === 0) {
+      resetConfirmState();
+      return msg.innerText = "⚠️ 請至少勾選一筆欲操作的訂單！";
+    }
+
+    const payload = {
+      orderNos: selectedNos,
+      isReturn: isReturn,
+      returnDate: document.getElementById('returnDate').value,
+      returnFee: document.getElementById('returnFeeVal').value
+    };
+
+    if (isReturn) {
+      if (!payload.returnDate) {
+        resetConfirmState();
+        return msg.innerText = "⚠️ 請填寫退貨完成日期！";
+      }
+      if (!document.getElementById('returnPlatform').value || !document.getElementById('returnMethod').value) {
+        resetConfirmState();
+        return msg.innerText = "⚠️ 請選擇退貨的寄送平台與方式！";
+      }
+    }
+
+    // --- 2. 確認防呆區塊 (將 confirm 改為按兩次按鈕確認) ---
+    if (!isConfirmingDelete) {
+      // 第一次點擊：顯示確認訊息，並改變按鈕文字
+      msg.style.color = "#d32f2f";
+      msg.innerText = isReturn 
+        ? `❓ 確定要將這 ${selectedNos.length} 筆訂單寫入退貨並刪除嗎？ (請再次點擊按鈕確認)` 
+        : `❓ 警告：確定要永久刪除這 ${selectedNos.length} 筆資料嗎？此動作無法復原！ (請再次點擊按鈕確認)`;      
+      btn.innerText = "⚠️ 確定執行";
+      btn.style.background = "#d32f2f"; // 讓按鈕變深紅色提醒
+      isConfirmingDelete = true;
+      return; 
+    }
+
+    // --- 3. 實際執行區塊 (第二次點擊) ---
+    btn.disabled = true;
+    btn.innerText = "處理中...";
+    msg.style.color = "blue";
+    msg.innerText = "⏳ 正在處理中，請稍候...";
+    isConfirmingDelete = false; // 恢復狀態
+
+    google.script.run.withSuccessHandler(res => {
+      msg.style.color = "green";
+      msg.innerText = res;
+      setTimeout(() => {
+        google.script.host.close(); // 成功後關閉視窗
+      }, 2000);
+    }).withFailureHandler(err => {
+      msg.style.color = "red";
+      msg.innerText = "❌ 發生錯誤：" + err.message;
+      resetConfirmState();
+      btn.disabled = false;
+    }).processDeleteAndReturn(payload); 
+  }
+
+  // 輔助函數：如果驗證失敗，把按鈕狀態重置回原本的樣子
+  function resetConfirmState() {
+    isConfirmingDelete = false;
+    const btn = document.getElementById('btnDelete');
+    btn.innerText = "永久刪除並執行";
+    btn.style.background = "#f44336";
+  }
+</script>

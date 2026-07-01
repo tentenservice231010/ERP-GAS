@@ -1,0 +1,96 @@
+// ==========================================
+// 1. 偵測編輯並設定 3 分鐘後執行的觸發條件
+// ==========================================
+
+function onOrderSheetEdit(e) {
+  // 檢查是否有傳入事件物件，並確認編輯的分頁是否為「訂單登錄」
+  if (!e || !e.range) return;
+  const sheet = e.range.getSheet();
+  
+  if (sheet.getName() === "訂單登錄") {
+    // 刪除之前可能已經設定好的等待中觸發條件 (避免重複執行)
+    deleteTriggers_();
+    
+    // 建立一個新的時間驅動觸發條件，設定為 3 分鐘 (3 * 60 * 1000 毫秒) 後執行
+    ScriptApp.newTrigger('updateCustomerNotes')
+      .timeBased()
+      .after(3 * 60 * 1000)
+      .create();
+  }
+}
+
+// ==========================================
+// 2. 輔助函式：刪除舊的排程觸發條件
+// ==========================================
+
+function deleteTriggers_() {
+  const triggers = ScriptApp.getProjectTriggers();
+  // 找出所有準備執行 'updateCustomerNotes' 的觸發條件並刪除
+  for (let i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'updateCustomerNotes') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+}
+
+// ==========================================
+// 3. 更新客戶資料備註 (你的核心程式碼)
+// ==========================================
+
+function updateCustomerNotes() {
+  // 程式開始執行時，先清理掉觸發自己的那個排程，保持後台乾淨
+  deleteTriggers_();
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const customerSheet = ss.getSheetByName("客戶資料");
+  const orderSheet = ss.getSheetByName("訂單登錄");
+  
+  // 1. 取得「訂單登錄」所有資料
+  const orderData = orderSheet.getDataRange().getValues();
+  const orderMap = new Map();
+  
+  for (let i = 1; i < orderData.length; i++) {
+    const row = orderData[i];
+    const orderId = String(row[1]).trim(); // B 欄
+    if (orderId) {
+      // 格式：H欄(7)-I欄(8)-J欄(9) X O欄(14)
+      const info = `${row[7]}-${row[8]}-${row[9]} X ${row[14]}`;
+      
+      // 如果這個編號還沒在 Map 裡，建立一個新陣列；若已有，則推入 (push) 新資料
+      if (!orderMap.has(orderId)) {
+        orderMap.set(orderId, [info]);
+      } else {
+        orderMap.get(orderId).push(info);
+      }
+    }
+  }
+
+  // 2. 取得「客戶資料」範圍
+  const lastRow = customerSheet.getLastRow();
+  if (lastRow < 2) return; 
+  
+  const rangeGZ = customerSheet.getRange(2, 7, lastRow - 1, 20); 
+  const valuesGZ = rangeGZ.getValues();
+  
+  const notesGZ = new Array(valuesGZ.length).fill(null).map(() => new Array(20).fill(null));
+  const bgGZ = new Array(valuesGZ.length).fill(null).map(() => new Array(20).fill(null));
+
+  // 3. 遍歷並組合備註
+  for (let r = 0; r < valuesGZ.length; r++) {
+    for (let c = 0; c < 20; c++) {
+      const cellValue = String(valuesGZ[r][c]).trim();
+      if (cellValue && orderMap.has(cellValue)) {
+        // 將該編號對應的所有資料用換行 (\n) 接起來
+        notesGZ[r][c] = orderMap.get(cellValue).join("\n");
+        bgGZ[r][c] = "#fff2f2"; 
+      } else {
+        notesGZ[r][c] = ""; 
+        bgGZ[r][c] = null;
+      }
+    }
+  }
+
+  // 4. 批次寫入
+  rangeGZ.setNotes(notesGZ);
+  rangeGZ.setBackgrounds(bgGZ);
+}

@@ -1,0 +1,120 @@
+<!-- ================= 新增訂單表單 ================= -->
+
+<div id="main-form" style="display:none;">
+  <div class="back-btn" onclick="navToMenu()">🔙 返回主選單</div>
+  
+  <!-- 雙欄排版：基本資料(左) + 買家紀錄(右) -->
+  <div style="display: flex; gap: 15px; margin-bottom: 12px; align-items: stretch;">
+    <!-- 左側：基本資料區塊 (佔 1/2) -->
+    <div class="section" style="flex: 1.5; margin-bottom: 0;">
+      <h4>📝 基本資料</h4>
+      <div class="row">
+        <div class="col"><label>訂單編號</label><input type="text" id="orderNo"></div>
+        <div class="col"><label>買家帳號</label><input type="text" id="buyerAcc" onchange="fetchBuyerHistory()"></div>
+      </div>
+      <div class="row">
+        <div class="col"><label>下單日</label><input type="date" id="orderDate" onchange="calculateFees()"></div>
+        <div class="col"><label>出貨日</label><input type="date" id="shipDate"></div>
+        <div class="col"><label>時間</label><input type="text" id="time"></div>
+      </div>
+      <div class="row">
+        <div class="col"><label>寄送平台</label><select id="platform" onchange="updateShipMethod(); calculateFees()"></select></div>
+        <div class="col"><label>寄送方式</label><select id="shipMethod" onchange="updateSubsidy(); calculateFees()"></select></div>
+      </div>  
+    </div>
+
+    <!-- 右側：買家歷史紀錄區塊 (佔 1/2) -->
+    <div class="section" style="flex: 1.5; margin-bottom: 0; background: #e8f5e9; border-left: 4px solid #4CAF50;">
+      <h4 style="border-bottom-color: #c8e6c9; color: #2E7D32;">🛒 顧客購買紀錄</h4>
+      <div style="margin-bottom: 8px;">
+        <span style="font-weight: bold; color: #555;">總共購買次數：</span>
+        <span id="histCount" style="color: #2E7D32; font-weight: bold; font-size: 16px;">0</span> 次
+      </div>
+      <div style="margin-bottom: 8px;">
+        <span style="font-weight: bold; color: #555;">上次購買日期：</span>
+        <span id="histDate" style="color: #2E7D32; font-weight: bold;">-</span>
+      </div>
+      <div>
+        <div style="font-weight: bold; color: #555; margin-bottom: 4px;">上次購買內容：</div>
+        <div style="background: white; border-radius: 4px; border: 1px solid #ccc; overflow: hidden;">
+          <div style="display: grid; grid-template-columns: 2fr 1fr 1fr 0.6fr; background: #e8f5e9; padding: 4px 6px; font-weight: bold; font-size: 11px; border-bottom: 1px solid #ccc; color: #2E7D32;">
+            <div>名稱</div><div>規格</div><div>包裝</div><div style="text-align: right;">數量</div>
+          </div>
+          <div id="histItems" style="font-size: 11px; color: #333; padding: 4px 6px; min-height: 40px; max-height: 70px; overflow-y: auto;">
+            <div style="color:#999; text-align:center; padding: 4px 0;">輸入帳號以查詢</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 商品品項區塊 -->
+  <div class="section">
+    <h4>📦 商品品項</h4>
+    <div id="items-container"></div>
+    <button class="btn-add" onclick="addItemRow()">➕ 新增品項</button>
+  </div>
+
+  <!-- 帳務與抽成區塊 -->
+  <div style="display: flex; gap: 15px; margin-bottom: 12px; align-items: stretch;">
+    <div class="section" style="flex: 1.5; margin-bottom: 0;">
+      <h4>💰 帳務與折扣</h4>
+      <div class="row">
+        <div class="col">
+          <label><input type="checkbox" id="chkBuyer" onchange="togglePay('chkBuyer','buyerVal')"> 買家支付運費</label>
+          <input type="number" id="buyerVal" class="pay-input" oninput="calculateFees()">
+        </div>
+        <div class="col">
+          <label><input type="checkbox" id="chkSubsidy" onchange="updateSubsidy()"> 電商運費補助</label>
+          <input type="number" id="subsidyVal" class="pay-input" readonly style="background:#eee">
+        </div>
+        <div class="col"></div>
+      </div>
+      <div class="row">
+        <div class="col">
+          <label><input type="checkbox" id="chkDiscount" onchange="togglePay('chkDiscount','discountVal')"> 電商幣折抵金</label>
+          <input type="number" id="discountVal" class="pay-input" oninput="calculateFees()">
+        </div>
+        <div class="col">
+          <label><input type="checkbox" id="chkUPlatform" onchange="togglePay('chkUPlatform','uPlatformVal')"> 電商平台折抵</label>
+          <input type="text" id="uPlatformVal" class="pay-input" oninput="calculateFees()">
+        </div>
+        <div class="col">
+          <label><input type="checkbox" id="chkStore" onchange="togglePay('chkStore','storeVal')"> 賣場優惠折抵</label>
+          <select id="storeVal" class="pay-input" onchange="calculateFees()">
+            <option value="">-請選擇優惠-</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- 平台抽成試算區塊 -->
+    <div class="section" style="flex: 1.5; margin-bottom: 0;">
+      <h4>📊 平台抽成計算</h4>
+      <div class="row" id="shopeeFirstOrderRow" style="display:none; margin-bottom: 8px;">
+        <div class="col">
+          <label style="color: #d32f2f;"><input type="checkbox" id="chkFirstShopee" onchange="calculateFees()"> 📢 蝦皮本月第一張訂單 (活動費減免 60 元)</label>
+        </div>
+      </div>
+      <div class="row">
+        <div class="col"><label>成交費</label><div class="p-fee-transaction p-info" id="feeTransaction">NT$0</div></div>
+        <div class="col"><label>活動費</label><div class="p-fee-activity p-info" id="feeActivity">NT$0</div></div>
+        <div class="col"><label>金流費</label><div class="p-fee-cashflow p-info" id="feeCashflow">NT$0</div></div>
+        <div class="col"><label>總抽成</label><div class="p-info" id="feeTotal" style="color: #d32f2f; font-weight: bold;">NT$0</div></div>
+        <div class="col"><label>抽成比</label><div class="p-info" id="feePercent" style="color: #d32f2f; font-weight: bold;">0.0%</div></div>
+      </div>
+      <h4 style="margin-top: 10px;"></h4>
+      <div class="row">
+        <div class="col"><label>總售價</label><div class="p-info" id="amountP" style="font-weight: bold;">NT$0</div></div>
+        <div class="col"><label>進帳額</label><div class="p-info" id="expectedPay" style="font-weight: bold;">NT$0</div></div>
+        <div class="col"><label>總成本</label><div class="p-info" id="costTotal">NT$0</div></div>
+        <div class="col"><label>淨利額</label><div class="p-info" id="profitNet" style="color: #d32f2f; font-weight: bold;">NT$0</div></div>
+        <div class="col"><label>淨利率</label><div class="p-info" id="profitMargin" style="color: #d32f2f; font-weight: bold;">0.0%</div></div>
+      </div>
+    </div>
+  </div>
+  
+  <button class="submit" id="btnSub" onclick="submit()">💾 儲存訂單資料</button>
+  
+  <div id="msg" style="text-align:center; margin-top:10px;"></div>
+</div>

@@ -1,0 +1,670 @@
+<script>
+  // 修改訂單專用：載入舊資料
+  function loadOrderToModify() {
+    const orderNo = document.getElementById('modifyOrderSel').value;
+    if (!orderNo) return alert("請先選擇訂單！");    
+    
+    // ✨ 修復問題一：在按下載入的「第一時間」，強制洗白所有畫面上的舊資料！
+    document.getElementById('modifyMsg').style.color = "blue";
+    document.getElementById('modifyMsg').innerText = "⏳ 載入資料中...";
+    document.getElementById('buyerAcc').value = "";            // 清空買家帳號
+    document.getElementById('items-container').innerHTML = ''; // 清空所有商品列
+    document.getElementById('histCount').innerText = "-";      // 清空歷史購買次數
+    document.getElementById('histDate').innerText = "-";       // 清空歷史購買日期
+    document.getElementById('histItems').innerHTML = "⏳ 載入中..."; // 清空歷史明細
+    
+    google.script.run.withSuccessHandler(res => {
+      currentMode = 'MODIFY';
+      google.script.host.setWidth(1000); 
+      google.script.host.setHeight(750); 
+      document.getElementById('modify-form').style.display = 'none';
+      document.getElementById('main-form').style.display = 'block';
+      
+      if (!res || !res.templateRow) {
+        alert("載入失敗：找不到該筆訂單資料！");
+        return;
+      }
+
+      const row = res.templateRow;
+      document.getElementById('orderNo').value = row[1] || "";     
+      document.getElementById('buyerAcc').value = row[3] || "";    
+      if (row[5]) document.getElementById('orderDate').value = new Date(row[5]).toISOString().split('T')[0];
+      if (row[6]) document.getElementById('shipDate').value = new Date(row[6]).toISOString().split('T')[0];
+
+      let timeRaw = row[10];
+      if (timeRaw !== "" && timeRaw !== null) {
+        document.getElementById('time').value = String(timeRaw).padStart(4, '0');
+      } else {
+        document.getElementById('time').value = "";
+      }
+      
+      document.getElementById('platform').value = row[12] ? row[12].toString().trim() : ""; 
+      
+      const sSel = document.getElementById('shipMethod');
+      sSel.innerHTML = '<option value="">-選擇方式-</option>';
+      if (row[12] && db.shippingTree && db.shippingTree[row[12]]) {
+        Object.keys(db.shippingTree[row[12]]).forEach(m => sSel.add(new Option(m, m)));
+      }
+      document.getElementById('shipMethod').value = row[13] ? row[13].toString().trim() : "";    
+
+      const setPayment = (chkId, valId, val) => {
+        document.getElementById(valId).value = val || "";
+        if (val) {
+          document.getElementById(chkId).checked = true;
+          document.getElementById(valId).style.display = "block";
+        } else {
+          document.getElementById(chkId).checked = false;
+          document.getElementById(valId).style.display = "none";
+        }
+      };
+
+      setPayment('chkBuyer', 'buyerVal', row[16]);
+      setPayment('chkSubsidy', 'subsidyVal', row[18]);
+      setPayment('chkDiscount', 'discountVal', row[19]);
+      setPayment('chkUPlatform', 'uPlatformVal', row[20]);
+      setPayment('chkStore', 'storeVal', row[21]);
+
+      const basicFields = ['orderNo', 'buyerAcc', 'orderDate', 'shipDate', 'time', 'platform', 'shipMethod'];
+      document.querySelectorAll('#main-form input, #main-form select').forEach(el => {
+        if (basicFields.includes(el.id)) {
+          el.disabled = true;
+          el.style.backgroundColor = "#f5f5f5";
+        }
+      });
+      
+      // 填寫商品品項
+      if (res.items && res.items.length > 0) {
+        res.items.forEach(item => {
+          addItemRow(); 
+          const rows = document.querySelectorAll('.item-row');
+          const lastRow = rows[rows.length - 1];
+          
+          if (lastRow) {
+            // ✨ 修復問題二：將試算表抓下來的字串如實顯示，解除所有的下拉選單限制
+            const iName = item.name ? item.name.toString().trim() : "";
+            const nameSel = lastRow.querySelector('.p-name');
+            if(iName && !Array.from(nameSel.options).some(o => o.value === iName)) nameSel.add(new Option(iName, iName));
+            nameSel.value = iName;
+            updateSpec(lastRow.id); 
+
+            const iSpec = item.spec ? item.spec.toString().trim() : "";
+            const specSel = lastRow.querySelector('.p-spec');
+            if(iSpec && !Array.from(specSel.options).some(o => o.value === iSpec)) specSel.add(new Option(iSpec, iSpec));
+            specSel.value = iSpec;
+            updatePkg(lastRow.id);
+
+            const iPkg = item.pkg ? item.pkg.toString().trim() : "";
+            const pkgSel = lastRow.querySelector('.p-pkg');
+            if(iPkg && !Array.from(pkgSel.options).some(o => o.value === iPkg)) pkgSel.add(new Option(iPkg, iPkg));
+            pkgSel.value = iPkg;
+            
+            const iRemark = item.remark ? item.remark.toString().trim() : "";
+            const remarkSel = lastRow.querySelector('.p-remark');
+            if(iRemark && !Array.from(remarkSel.options).some(o => o.value === iRemark)) remarkSel.add(new Option(iRemark, iRemark));
+            remarkSel.value = iRemark;
+            
+            // 直接把試算表的數字塞進去
+            lastRow.querySelector('.p-qty').value = item.qty;
+            lastRow.querySelector('.p-price').value = item.price;
+            if (lastRow.querySelector('.p-cost')) lastRow.querySelector('.p-cost').value = item.cost;
+
+            if (typeof updateStock === 'function') updateStock(lastRow.id);
+          }
+        });
+      }
+
+      // 全部資料填入完畢後，執行最後的結算與客戶紀錄查詢
+      if (typeof calculateFees === 'function') calculateFees();
+      if (typeof fetchBuyerHistory === 'function') fetchBuyerHistory();
+      
+    }).withFailureHandler(err => {
+      alert("後端讀取失敗：" + err.message);
+      document.getElementById('modifyMsg').innerText = "讀取失敗";
+    }).getOrderDataForModify(orderNo);
+  }
+
+  // 顧客歷史購買紀錄引擎 (✨加入防當機與失敗處理機制)
+  function fetchBuyerHistory() {
+    const buyer = document.getElementById('buyerAcc').value.trim();
+    // ✨ 抓取畫面上「當前正在修改的訂單編號」
+    const currentOrderNo = document.getElementById('orderNo').value.trim(); 
+    const countEl = document.getElementById('histCount');
+    const dateEl = document.getElementById('histDate');
+    const itemsEl = document.getElementById('histItems');
+
+    if (!buyer) {
+      countEl.innerText = "0";
+      dateEl.innerText = "-";
+      itemsEl.innerHTML = "輸入帳號以查詢";
+      return;
+    }
+
+    itemsEl.innerHTML = "🔍 正在查詢資料庫...";
+    countEl.innerText = "-";
+    dateEl.innerText = "-";
+
+    google.script.run
+      .withSuccessHandler(res => {
+        countEl.innerText = res.count;
+        dateEl.innerText = res.lastDate || "無紀錄";
+
+        if (res.items && res.items.length > 0) {
+          itemsEl.innerHTML = res.items.map(item => `
+            <div style="display: grid; grid-template-columns: 2fr 1fr 1fr 0.6fr; gap: 4px; border-bottom: 1px dashed #eee; padding: 3px 0; align-items: center;">
+              <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${item.name}">${item.name}</div>
+              <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${item.spec}">${item.spec}</div>
+              <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${item.pkg}">${item.pkg}</div>
+              <div style="text-align: right;">${item.qty}</div>
+            </div>
+          `).join('');
+        } else {
+          // ✨ 文字微調，讓語意更精準
+          itemsEl.innerHTML = "<div style='color:#999; text-align:center; padding: 4px 0;'>此為新客或查無其他紀錄</div>";
+        }
+      })
+      .withFailureHandler(err => {
+        itemsEl.innerHTML = `<div style="color:#d32f2f; text-align:center; padding: 4px 0;">❌ 查詢失敗，請重試</div>`;
+      })
+      // ✨ 關鍵修復：把 currentOrderNo 一起傳給後端
+      .getBuyerHistory(buyer, currentOrderNo); 
+  }
+
+  // 表單操作：新增品項與選單連動
+  function addItemRow() {
+    // ✨ 終極修正：加上隨機數尾綴，確保在毫秒級迴圈中生成的 ID 絕對100%唯一不重疊！
+    const id = 'row-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
+    const div = document.createElement('div');
+    div.className = 'item-row';
+    div.id = id;
+    
+    const sortedProductNames = Object.keys(db.productTree).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+    let prodOpts = '<option value="">-商品-</option>';
+    sortedProductNames.forEach(p => { prodOpts += `<option value="${p}">${p}</option>`; });
+    
+    let remOpts = '<option value="">-備註-</option>';
+    db.remarks.forEach(r => remOpts += `<option value="${r}">${r}</option>`);
+
+    div.innerHTML = `
+      <div class="item-grid-top">
+        <div><label>名稱</label><select class="p-name" onchange="updateSpec('${id}')">${prodOpts}</select></div>
+        <div><label>規格</label><select class="p-spec" onchange="updatePkg('${id}')"><option value="">-規格-</option></select></div>
+        <div><label>包裝</label><select class="p-pkg" onchange="autoFillPrice('${id}')"><option value="">-包裝-</option></select></div>
+      </div>
+      <div class="item-grid-bottom">
+        <div><label>月銷</label><div class="p-sales p-info">0</div></div>
+        <div><label>庫存</label><div class="p-stock p-info">0</div></div>
+        <div><label>結餘</label><div class="p-remain p-info">0</div></div>
+        <div><label>數量</label><input type="number" class="p-qty" value="1" oninput="calculateRemain('${id}'); calculateFees()"></div>
+        <div>
+          <label>價格</label>
+          <div style="display: flex; align-items: center; gap: 4px;">
+            <span style="color: #666; font-size: 12px; font-weight: bold;">NT$</span>
+            <input type="number" class="p-price" oninput="calculateFees()" style="flex: 1; min-width: 0;">
+          </div>
+        </div>
+        <div>
+          <label>成本</label>
+          <div style="display: flex; align-items: center; gap: 4px;">
+            <span style="color: #666; font-size: 12px; font-weight: bold;">NT$</span>
+            <input type="number" class="p-cost">
+          </div>
+        </div>
+        <div><label>備註</label><select class="p-remark" onchange="calculateFees()">${remOpts}</select></div>
+        <button class="btn-remove" onclick="document.getElementById('${id}').remove(); calculateFees()">✕</button>
+      </div>`;
+    document.getElementById('items-container').appendChild(div);
+  }
+
+  function updateSpec(id) {
+    const row = document.getElementById(id);
+    const name = row.querySelector('.p-name').value;
+    const specSel = row.querySelector('.p-spec');
+    specSel.innerHTML = '<option value="">-規格-</option>';
+    row.querySelector('.p-pkg').innerHTML = '<option value="">-包裝-</option>';
+    if(name && db.productTree[name]) {
+      Object.keys(db.productTree[name]).forEach(s => specSel.add(new Option(s, s)));
+    }
+  }
+
+function updatePkg(id) {
+    const row = document.getElementById(id);
+    if (!row) return;
+    const name = row.querySelector('.p-name').value;
+    const spec = row.querySelector('.p-spec').value;
+    const pkgSel = row.querySelector('.p-pkg');
+    
+    pkgSel.innerHTML = '<option value="">-包裝-</option>';    
+    
+    // ✨ 關鍵修復：加入 db.productTree[name] 的存在檢查！
+    // 這樣遇到「一進一出」的商品時，系統就會知道它沒有庫存資料而安全跳過，絕對不會再當機崩潰。
+    if(name && spec && db.productTree && db.productTree[name] && db.productTree[name][spec]) {
+      db.productTree[name][spec].forEach(p => pkgSel.add(new Option(p, p)));
+    }
+  }
+
+  function autoFillPrice(id) {
+    const row = document.getElementById(id);
+    const name = row.querySelector('.p-name').value;
+    const spec = row.querySelector('.p-spec').value;
+    
+    const priceKey = name + "|" + spec;
+    
+    // ✨ 價格判斷邏輯：優先抓「歷史最後一次紀錄」，若無才抓「商品登錄預設值」
+    if (db.lastUsedPriceMap && db.lastUsedPriceMap[priceKey]) {
+      const info = db.lastUsedPriceMap[priceKey];
+      row.querySelector('.p-price').value = info.price;
+      row.querySelector('.p-cost').value = info.cost;
+    } else if (db.priceMap && db.priceMap[priceKey]) {
+      const info = db.priceMap[priceKey];
+      row.querySelector('.p-price').value = info.price;
+      row.querySelector('.p-cost').value = info.cost;
+    } else {
+      row.querySelector('.p-price').value = "";
+      row.querySelector('.p-cost').value = "";
+    }
+    
+    updateStock(id);
+    calculateFees(); // 價格變動，觸發費用重算
+  }
+
+  // 庫存、抽成、平台輔助邏輯計算
+  function updateStock(id) {
+    const row = document.getElementById(id);
+    const name = row.querySelector('.p-name').value;
+    const spec = row.querySelector('.p-spec').value;
+    const pkg = row.querySelector('.p-pkg').value;
+    const key = name + "|" + spec + "|" + (pkg || "");
+    
+    let stock = 0;
+    if(db.stockMap && db.stockMap[key] !== undefined) stock = db.stockMap[key];
+    row.querySelector('.p-stock').innerText = stock;
+
+    let recentSales = 0, pastSales = 0;
+    if(db.salesMap && db.salesMap[key]) {
+      recentSales = db.salesMap[key].recent || 0;
+      pastSales = db.salesMap[key].past || 0;
+    }
+    
+    const salesDiv = row.querySelector('.p-sales');
+    if (pastSales > recentSales) {
+      salesDiv.innerText = recentSales + " ⬇";
+      salesDiv.style.color = "red";
+    } else if (pastSales < recentSales) {
+      salesDiv.innerText = recentSales + " ⬆";
+      salesDiv.style.color = "orange";
+    } else {
+      salesDiv.innerText = recentSales + " ➖";
+      salesDiv.style.color = "black";
+    }
+    
+    calculateRemain(id); 
+  }
+
+  function calculateRemain(id) {
+    const row = document.getElementById(id);
+    const stock = Number(row.querySelector('.p-stock').innerText) || 0;
+    const qty = Number(row.querySelector('.p-qty').value) || 0;    
+    const remain = stock - qty;
+    const remainDiv = row.querySelector('.p-remain');
+    
+    if (remain < 2) {
+      remainDiv.innerText = remain + " (注意補貨)";
+      remainDiv.style.color = "red";
+    } else {
+      remainDiv.innerText = remain;
+      remainDiv.style.color = "#1976D2"; 
+    }
+  }
+
+  // 💰 費率解析引擎：恢復「當下立刻四捨五入」的精準邏輯
+  function parseAndCalculateFee(rateStr, baseAmount) {
+    if (!rateStr) return 0;
+    
+    if (/^0\.\d{4,}$/.test(rateStr)) {
+      const percentage = Number(rateStr.substring(0, 4));
+      const flatAmount = Number(rateStr.substring(4));    
+      // ✨ 恢復：算完立刻四捨五入
+      return Math.round((baseAmount * percentage) + flatAmount); 
+    }
+    
+    if (String(rateStr).includes('%')) {
+      const parts = String(rateStr).split('+');
+      const percentage = Number(parts[0].replace('%', '')) / 100;
+      const flatAmount = parts.length > 1 ? Number(parts[1]) : 0;
+      // ✨ 恢復：算完立刻四捨五入
+      return Math.round((baseAmount * percentage) + flatAmount); 
+    }
+    
+    const num = Number(rateStr);
+
+    // ✨ 恢復：算完立刻四捨五入 (如果是固定金額如 15，則維持 15)
+    return num < 1 ? Math.round(baseAmount * num) : num;
+  }
+
+  // 📊 主計算引擎：精準計算各項費用 (✨修正：支援自取結算總價與淨利)
+  function calculateFees() {
+    const platform = document.getElementById('platform').value;
+    const method = document.getElementById('shipMethod').value;
+    const orderDate = document.getElementById('orderDate').value;
+    const isFirstDay = orderDate && orderDate.endsWith("-01");
+
+    const shopeeRow = document.getElementById('shopeeFirstOrderRow');
+    const chkFirst = document.getElementById('chkFirstShopee');
+    if (shopeeRow && chkFirst) {
+      if (platform === "蝦皮" && isFirstDay) {
+        shopeeRow.style.display = "flex";
+      } else {
+        shopeeRow.style.display = "none";
+        chkFirst.checked = false; 
+      }
+    }
+
+    // ✨ 移除原本在這裡的「自取提前中斷」邏輯，讓系統先去算商品總金額！
+
+    let totalItemAmount = 0;
+    let totalItemCost = 0;
+    const itemsData = [];
+    const orderRemarks = new Set(); 
+    
+    document.querySelectorAll('.item-row').forEach(row => {
+      const price = Number(row.querySelector('.p-price').value) || 0;
+      const cost = Number(row.querySelector('.p-cost').value) || 0; 
+      const qty = Number(row.querySelector('.p-qty').value) || 0;
+
+      const remark = row.querySelector('.p-remark').value.trim(); 
+      const itemAmount = price * qty;
+      
+      totalItemAmount += itemAmount;
+      totalItemCost += (cost * qty); 
+      orderRemarks.add(remark);
+      itemsData.push({ amount: itemAmount, remark: remark });
+    });
+
+    const discountT = Number(document.getElementById('discountVal').value) || 0; 
+    const discountU = Number(document.getElementById('uPlatformVal').value) || 0; 
+    const discountV = Number(document.getElementById('storeVal').value) || 0;
+    const buyerPaidShip = Number(document.getElementById('buyerVal').value) || 0;
+    const subsidyS = Number(document.getElementById('subsidyVal').value) || 0;
+
+    if (totalItemAmount <= 0) {
+      document.getElementById('feeTransaction').innerText = "NT$0";
+      document.getElementById('feeActivity').innerText = "NT$0";
+      document.getElementById('feeCashflow').innerText = "NT$0";
+      finalizeTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, discountT, discountU); 
+      return;
+    }
+
+    const now = Date.now();
+    let feeTrans = 0, feeAct = 0, feeCash = 0;
+    let standardFee = 0;
+
+    // ✨ 關鍵修正：在這裡判斷是否為「自取」
+    // 如果是自取，抽成與運費為 0；如果不是，才去執行複雜的費率查表計算
+    if (platform === "自取" || method === "自取") {
+      feeTrans = 0;
+      feeAct = 0;
+      feeCash = 0;
+      standardFee = 0;
+    } else {
+      // --- 💰 成交費 ---
+      const totalDiscount_Trans = discountV; 
+      itemsData.forEach(item => {
+        const weight = item.amount / totalItemAmount; 
+        const itemBaseAmount = item.amount - (totalDiscount_Trans * weight); 
+
+        if (itemBaseAmount > 0 && db.feeRules) {
+          let transRateStr = "0";
+          let bestRule = db.feeRules.find(r => r.platform === platform && now >= r.startDate && now <= r.endDate && r.feeType === "成交" && r.paymentMethod === item.remark);
+          let genericRule = db.feeRules.find(r => r.platform === platform && now >= r.startDate && now <= r.endDate && r.feeType === "成交" && r.paymentMethod === "");
+          const matched = bestRule || genericRule;
+          if (matched) transRateStr = matched.rate;
+          feeTrans += parseAndCalculateFee(transRateStr, itemBaseAmount); 
+        }
+      });
+
+      // --- 💰 活動費 ---
+      const activityBase = totalItemAmount - discountV; 
+      if (platform === "露天" && (totalItemAmount + buyerPaidShip) > 6000) {
+        feeAct = 300; 
+      } else {
+        let actRateStr = "0";
+        if (db.feeRules) {
+          const actRule = db.feeRules.find(r => r.platform === platform && now >= r.startDate && now <= r.endDate && r.feeType === "活動" && r.paymentMethod === "");
+          if (actRule) actRateStr = actRule.rate;
+        }
+        feeAct = parseAndCalculateFee(actRateStr, activityBase);
+        if (platform === "蝦皮" && chkFirst && chkFirst.checked) feeAct = Math.max(0, feeAct - 60); 
+      }
+
+      // --- 💰 金流費 ---
+      const cashflowBase = totalItemAmount + buyerPaidShip - discountV;
+      let cashRateStr = "0";
+      if (db.feeRules && cashflowBase > 0) {
+        let bestCashRule = null;
+        let genericCashRule = null;
+        for (const r of db.feeRules) {
+          if (r.platform === platform && now >= r.startDate && now <= r.endDate && r.feeType === "金流") {
+            if (orderRemarks.has(r.paymentMethod)) bestCashRule = r;
+            if (r.paymentMethod === "") genericCashRule = r;
+          }
+        }
+        const matchedCash = bestCashRule || genericCashRule;
+        if (matchedCash) cashRateStr = matchedCash.rate;
+      }
+      feeCash = parseAndCalculateFee(cashRateStr, cashflowBase);
+
+      // 計算標準運費
+      standardFee = (db.shippingTree && db.shippingTree[platform] && db.shippingTree[platform][method]) ? Number(db.shippingTree[platform][method]) : 0;
+    }
+
+    // 將算好的手續費顯示在畫面上
+    document.getElementById('feeTransaction').innerText = "NT$" + feeTrans;
+    document.getElementById('feeActivity').innerText = "NT$" + feeAct;
+    document.getElementById('feeCashflow').innerText = "NT$" + feeCash;
+
+    // 將所有精準數字(包含自取的總成本與總金額)送到結算引擎
+    finalizeTotals(feeTrans, feeAct, feeCash, standardFee, subsidyS, totalItemAmount, totalItemCost, discountV, buyerPaidShip, discountT, discountU);
+  }
+
+  // 🏁 結算總計與淨利引擎
+  function finalizeTotals(feeTrans, feeAct, feeCash, sellerShipR, subsidyS, totalItemAmount = 0, totalItemCost = 0, storeDiscount = 0, buyerPaidShip = 0, discountT = 0, discountU = 0) {
+    
+    // ✨ 修正 1：滿足你的需求，畫面上的「平台抽成總計」純粹 = 成交 + 活動 + 金流
+    let platformFeeTotal = feeTrans + feeAct + feeCash; 
+    
+    // ✨ 修正 2：分離出「賣家實際墊付的運費」(用來扣除淨利)
+    // 算法：標準運費 - 蝦皮補助 - 買家自付 (若為負數則不扣錢)
+    let actualSellerShipCost = sellerShipR - subsidyS - buyerPaidShip;
+    if (actualSellerShipCost < 0) actualSellerShipCost = 0; 
+
+    const totalOrderValue = totalItemAmount + buyerPaidShip; 
+    const feePercent = totalOrderValue > 0 ? ((platformFeeTotal / totalOrderValue) * 100).toFixed(1) : 0;
+    
+    // UI 只顯示純粹的三項平台抽成
+    document.getElementById('feeTotal').innerText = "NT$" + platformFeeTotal;
+    document.getElementById('feePercent').innerText = feePercent + "%";
+
+    // ✨ 修正 3：淨利 = 商品總額 - 賣場優惠 - 平台抽成 - 總成本 - (賣家實際墊付的運費)
+    const netProfit = totalItemAmount - storeDiscount - platformFeeTotal - totalItemCost - actualSellerShipCost;
+    const profitMargin = totalOrderValue > 0 ? ((netProfit / totalOrderValue) * 100).toFixed(1) : 0;
+
+    document.getElementById('costTotal').innerText = "NT$" + totalItemCost;    
+    const profitNetEl = document.getElementById('profitNet');
+    const profitMarginEl = document.getElementById('profitMargin');
+    
+    profitNetEl.innerText = "NT$" + netProfit;
+    profitMarginEl.innerText = profitMargin + "%";
+
+    // ✨ 確保 P 欄總金額與進帳額精準算出，並推送到 UI (不會再出錯了)
+    const amountP = totalItemAmount - discountT - discountU - storeDiscount;
+    const estimatedRev = totalItemCost + netProfit;
+
+    if (document.getElementById('amountP')) document.getElementById('amountP').innerText = "NT$" + amountP;
+    if (document.getElementById('expectedPay')) document.getElementById('expectedPay').innerText = "NT$" + estimatedRev;
+
+    if (netProfit < 0) {
+      profitNetEl.style.color = "#d32f2f";
+      profitMarginEl.style.color = "#d32f2f";
+    } else {
+      profitNetEl.style.color = "#2E7D32"; 
+      profitMarginEl.style.color = "#2E7D32";
+    }
+  }
+
+  function updateShipMethod() {
+    const p = document.getElementById('platform').value;
+    const sSel = document.getElementById('shipMethod');
+    
+    // 先清空原本的選項
+    sSel.innerHTML = '<option value="">-選擇方式-</option>';
+    
+    // ✨ 根據選擇的平台，去資料庫 (db.shippingTree) 抓取對應的寄送方式
+    if (p && db.shippingTree && db.shippingTree[p]) {
+      Object.keys(db.shippingTree[p]).forEach(m => sSel.add(new Option(m, m)));
+    }
+    
+    // 改變平台或方式時，順便觸發重新計算費用 (例如自取會變 0)
+    if (typeof calculateFees === 'function') {
+      calculateFees(); 
+    }
+  }
+
+  function updateSubsidy() {
+    const chk = document.getElementById('chkSubsidy');
+    const val = document.getElementById('subsidyVal');
+    const p = document.getElementById('platform').value;
+    const m = document.getElementById('shipMethod').value;
+    
+    val.style.display = chk.checked ? 'block' : 'none';
+    val.value = (chk.checked && p && m && db.shippingTree[p][m]) ? db.shippingTree[p][m] : "";
+    
+    // ✨ 關鍵修復：打勾或取消後，必須立刻呼叫主計算引擎更新淨利！
+    if (typeof calculateFees === 'function') calculateFees();
+  }
+
+  function togglePay(c, i) {
+    const chk = document.getElementById(c).checked;
+    const inputEl = document.getElementById(i);    
+    inputEl.style.display = chk ? 'block' : 'none';
+    
+    // ✨ 防呆升級：如果取消勾選，順手把裡面的數字清空，避免「隱形數字」偷偷吃掉淨利
+    if (!chk) {
+      inputEl.value = "";
+    }
+    
+    // ✨ 關鍵修復：打勾或取消後，必須立刻呼叫主計算引擎更新淨利！
+    if (typeof calculateFees === 'function') calculateFees();
+  }
+
+  // 終端儲存 (打包 Payload 區塊修改)
+  function submit() {
+    const btn = document.getElementById('btnSub');
+    const items = [];
+    document.querySelectorAll('.item-row').forEach(row => {
+      const name = row.querySelector('.p-name').value;
+      if(name) {
+        items.push({
+          name: name, spec: row.querySelector('.p-spec').value, pkg: row.querySelector('.p-pkg').value,
+          qty: row.querySelector('.p-qty').value, price: row.querySelector('.p-price').value,
+          cost: row.querySelector('.p-cost').value, remark: row.querySelector('.p-remark').value
+        });
+      }
+    });
+
+    if(items.length === 0 || !document.getElementById('orderNo').value) return alert("請填寫訂單編號並至少選擇一個商品");
+    btn.disabled = true;
+    
+    // 抓取精準計算好的各項費用與淨利
+    const feeTrans = Number(document.getElementById('feeTransaction').innerText.replace('NT$', '').trim()) || 0;
+    const feeAct = Number(document.getElementById('feeActivity').innerText.replace('NT$', '').trim()) || 0;
+    const feeCash = Number(document.getElementById('feeCashflow').innerText.replace('NT$', '').trim()) || 0;
+    const feeTotal = Number(document.getElementById('feeTotal').innerText.replace('NT$', '').trim()) || 0;
+    
+    // ✨ 直接讀取前端算好的精準數字
+    const amountP = Number(document.getElementById('amountP').innerText.replace('NT$', '').trim()) || 0;
+    const expectedPay = Number(document.getElementById('expectedPay').innerText.replace('NT$', '').trim()) || 0;
+    const costTotal = Number(document.getElementById('costTotal').innerText.replace('NT$', '').trim()) || 0;
+    const profitNet = Number(document.getElementById('profitNet').innerText.replace('NT$', '').trim()) || 0;
+    const profitMargin = Number(document.getElementById('profitMargin').innerText.replace('%', '').trim()) / 100 || 0;
+
+    // ✨ 封裝 R 欄 (賣家自付運費)：依據勾選狀態決定寫入的顯示金額
+    const platform = document.getElementById('platform').value;
+    const method = document.getElementById('shipMethod').value;
+    const standardFee = (db.shippingTree && db.shippingTree[platform] && db.shippingTree[platform][method]) ? Number(db.shippingTree[platform][method]) : 0;
+    const chkSubsidy = document.getElementById('chkSubsidy').checked;
+    const chkBuyer = document.getElementById('chkBuyer').checked;
+    const buyerQ = Number(document.getElementById('buyerVal').value) || 0;
+    let display_R = standardFee; // 預設為標準運費
+    
+    if (chkSubsidy) {
+      // 狀況 1：蝦皮有補助，維持原狀顯示標準運費
+      display_R = standardFee;
+    } else if (chkBuyer) {
+      // 狀況 2：買家有自付，用「標準運費」減掉「買家支付」
+      let diff = standardFee - buyerQ;
+      display_R = diff > 0 ? diff : ""; // 如果大於0則寫入差額，等於或小於0就不寫入(留白)
+    }
+
+    const payload = {
+      orderNo: document.getElementById('orderNo').value, 
+      common: {
+        orderNo: document.getElementById('orderNo').value,
+        discountVal: document.getElementById('discountVal').value, uPlatformVal: document.getElementById('uPlatformVal').value,
+        storeVal: document.getElementById('storeVal').value, buyerAcc: document.getElementById('buyerAcc').value,
+        orderDate: document.getElementById('orderDate').value, shipDate: document.getElementById('shipDate').value,
+        time: document.getElementById('time').value, platform: platform, shipMethod: method
+      },
+      items: items,
+      payments: {
+        hasBuyer: chkBuyer, buyerVal: document.getElementById('buyerVal').value,
+        hasSubsidy: chkSubsidy, subsidyVal: document.getElementById('subsidyVal').value,
+        hasDiscount: document.getElementById('chkDiscount').checked, discountVal: document.getElementById('discountVal').value,
+        hasUPlatform: document.getElementById('chkUPlatform').checked, uPlatformVal: document.getElementById('uPlatformVal').value,
+        hasStore: document.getElementById('chkStore').checked, storeVal: document.getElementById('storeVal').value
+      },
+      discountVal: document.getElementById('discountVal').value,
+      uPlatformVal: document.getElementById('uPlatformVal').value,
+      storeVal: document.getElementById('storeVal').value,
+      
+      fees: {
+        transaction: feeTrans,
+        activity: feeAct,
+        cashflow: feeCash,
+        total: feeTotal,         // Z欄 (精準數學結算版)
+        sellerShipR: display_R   // ✨ R欄 (UI 客製化顯示版)
+      },
+      totals: {
+        amountP: amountP,
+        cost: costTotal,     
+        profit: profitNet,   
+        margin: profitMargin 
+      }
+    };
+
+    // 傳送資料到後端寫入
+    if (currentMode === 'MODIFY') {
+      document.getElementById('msg').style.color = "blue";
+      document.getElementById('msg').innerText = "⏳ 正在更新訂單內容...";
+      google.script.run.withSuccessHandler(res => {
+        document.getElementById('msg').style.color = "green";
+        document.getElementById('msg').innerText = res;
+        setTimeout(() => { btn.disabled = false; navToMenu(); }, 2000);
+      }).withFailureHandler(err => {
+        document.getElementById('msg').style.color = "red";
+        document.getElementById('msg').innerText = "❌ 失敗：" + err.message;
+        btn.disabled = false;
+      }).updateModifiedOrder(payload);
+      return; 
+    }
+
+    google.script.run.withSuccessHandler(res => {
+      document.getElementById('msg').style.color = "green";
+      document.getElementById('msg').innerText = res;
+      setTimeout(() => google.script.host.close(), 1500);
+    }).withFailureHandler(err => {
+      document.getElementById('msg').style.color = "red";
+      document.getElementById('msg').innerText = "❌ 寫入失敗：" + err.message;
+      btn.disabled = false;
+    }).submitNewOrderData(payload);
+  }
+</script>

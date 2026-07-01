@@ -1,0 +1,328 @@
+// ==========================================
+// 進貨登錄：開啟表單
+// ==========================================
+
+// 開啟訂貨視窗
+function showAddPurchaseDialog() {
+  const html = HtmlService.createHtmlOutputFromFile('AddPurchase')
+      .setWidth(1600)
+      .setHeight(700);
+  SpreadsheetApp.getUi().showModalDialog(html, '📦 新增訂貨資料');
+}
+
+// 獲取訂貨初始資料 (包含樹狀圖、成本、庫存與月訂貨量)
+function getPurchaseInitDatas() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const itemSheet = ss.getSheetByName('商品登錄');
+
+  // --- 1. 建立下拉選單樹狀圖與成本對照表 ---
+  // 🎯 修改：將範圍從 AN2 擴大為 AM2，以便讀取 AM 欄的「下架」狀態
+  const data = itemSheet.getRange("AM2:BG" + Math.max(2, itemSheet.getLastRow())).getValues();
+  const tree = {}; 
+  const costMap = {};
+  const itemNumberMap = {}; // ✨ 新增：用來儲存所有商品貨號的字典
+  
+  data.forEach(row => {
+    const status = row[0] ? row[0].toString().trim() : ""; // AM 欄 (狀態)
+    const vendor = row[1] ? row[1].toString().trim() : ""; // AN 欄 (廠商)
+    const cat = row[2] ? row[2].toString().trim() : "";    // AO 欄 (類別)
+    const itemNo = row[3] ? row[3].toString().trim() : ""; // AP 欄 (貨號)
+    const name = row[4] ? row[4].toString().trim() : "";   // AQ 欄 (名稱)
+    const spec = row[6] ? row[6].toString().trim() : "";   // AS 欄 (規格)
+    
+    if (!vendor || !cat || !name || !spec) return;
+    if (status === "下架") return; 
+
+    // ✨ 建立貨號字典 (以 名稱|規格 作為鑰匙)
+    const itemKey = name + "|" + spec;
+    if (itemNo) {
+      itemNumberMap[itemKey] = itemNo;
+    }
+
+    if (!tree[vendor]) tree[vendor] = {};
+    if (!tree[vendor][cat]) tree[vendor][cat] = {};
+    if (!tree[vendor][cat][name]) tree[vendor][cat][name] = {};
+    if (!tree[vendor][cat][name][spec]) tree[vendor][cat][name][spec] = [];
+    
+    // 🎯 修改：包裝欄位原本是 13~19，現在平移變成 14~20 (BA 到 BG)
+    for (let i = 14; i <= 20; i++) {
+      const pkg = row[i];
+      if (pkg !== "" && pkg !== null && !tree[vendor][cat][name][spec].includes(pkg)) {
+        tree[vendor][cat][name][spec].push(pkg.toString().trim());
+      }
+    }
+
+    let cost = 0;
+    // 🎯 修改：成本欄位的索引也都 +1
+    if (vendor === "仙德曼") {
+      cost = Number(row[8]) || 0; // AU 欄 (原本是 7)
+    } else {
+      cost = (row[11] !== "" && row[11] !== null) ? Number(row[11]) : (Number(row[9]) || 0); // AX 或 AV 欄 (原本是 10 或 8)
+    }
+    const costKey = name + "|" + spec;
+    costMap[costKey] = cost;
+  });
+
+  // --- 2. 建立庫存對照表 ---
+  const stockSheet = ss.getSheetByName('庫存統計');
+  const stockLastRow = stockSheet.getLastRow();
+  const stockLastCol = Math.max(5, stockSheet.getLastColumn()); 
+  const stockHeaders = stockSheet.getRange(1, 1, 1, stockLastCol).getValues()[0];
+  let stockData = [];
+  if (stockLastRow >= 4) {
+    stockData = stockSheet.getRange(4, 1, stockLastRow - 3, stockLastCol).getValues();
+  }
+  const currentStockMap = {};
+  const currentStockExtraMap = {}; // ✨ 新增：儲存效期/貨號對照表
+  const vendorBaseCols = {}; 
+  
+  stockHeaders.forEach((header, index) => {
+    if (header !== "") {
+      const cleanHeader = header.toString().trim();
+      vendorBaseCols[cleanHeader] = index; 
+    }
+  });
+
+  stockData.forEach(row => {
+    Object.keys(vendorBaseCols).forEach(vendor => {
+      const baseIdx = vendorBaseCols[vendor];
+      if (baseIdx + 4 < row.length) {
+        const name = row[baseIdx] ? row[baseIdx].toString().trim() : "";
+        const spec = row[baseIdx + 1] ? row[baseIdx + 1].toString().trim() : "";
+        const pkg = row[baseIdx + 2] ? row[baseIdx + 2].toString().trim() : "";
+        // 🎯 關鍵修改：判斷是「日期」還是「貨號」，並給予正確格式
+        let extra = "";
+        const rawExtra = row[baseIdx + 3];
+        
+        if (rawExtra instanceof Date) {
+          // 情況 A：如果是效期 (日期格式)，轉換為 YYYY/MM/DD
+          extra = Utilities.formatDate(rawExtra, Session.getScriptTimeZone(), "yyyy/MM/dd");
+        } else if (rawExtra !== "" && rawExtra !== null) {
+          // 情況 B：如果是貨號 (文字或數字)，直接轉為字串去空白
+          extra = rawExtra.toString().trim();
+        }
+        const qty = Number(row[baseIdx + 4]) || 0;
+        
+        if (name && spec) {
+          const stockKey = vendor + "|" + name + "|" + spec + "|" + pkg;
+          currentStockMap[stockKey] = qty;
+          currentStockExtraMap[stockKey] = extra; // ✨ 記錄效期/貨號
+        }
+      }
+    });
+  });
+
+  // --- 🎯 3. 新增：計算「進銷存貨」中的月訂貨量 ---
+  const historySheet = ss.getSheetByName('進銷存貨');
+  const historyLastRow = Math.max(5, historySheet.getLastRow());
+  const historyData = historySheet.getRange("A5:I" + historyLastRow).getValues();
+  const monthlyVolumeMap = {};
+
+  // 設定一個月內的時間門檻 (30天前)
+  const thirtyDaysAgo = new Date();
+  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+  historyData.forEach(row => {
+    const vVendor = row[0] ? row[0].toString().trim() : "";
+    const vCat = row[1] ? row[1].toString().trim() : "";
+    const vName = row[2] ? row[2].toString().trim() : "";
+    const vSpec = row[3] ? row[3].toString().trim() : "";
+    const vPkg = row[4] ? row[4].toString().trim() : "";
+    const vDate = row[6]; // G欄
+    const vQty = Number(row[7]) || 0; // H欄
+    const vMemo = row[8] ? row[8].toString().trim() : ""; // I欄
+
+    if (!vVendor || !vCat || !vName) return;
+
+    // 條件 A：排除「請提供貨號」
+    if (vMemo.includes("請提供貨號")) return;
+
+    // 條件 B：檢查日期是否為有效的日期格式，且在一個月內
+    if (vDate instanceof Date && vDate >= thirtyDaysAgo) {
+      // 組合精準的 5 條件鑰匙
+      const key = `${vVendor}|${vCat}|${vName}|${vSpec}|${vPkg}`;
+
+      if (!monthlyVolumeMap[key]) monthlyVolumeMap[key] = 0;
+      monthlyVolumeMap[key] += vQty;
+    }
+  });
+
+  // 將月訂貨量字典也一併回傳給前端
+  return { 
+    tree: tree, 
+    costMap: costMap, 
+    currentStockMap: currentStockMap, 
+    currentStockExtraMap: currentStockExtraMap, 
+    monthlyVolumeMap: monthlyVolumeMap, 
+    itemNumberMap: itemNumberMap // ✨ 新增這行
+  };
+}
+
+// 提取待補貨資料 (I 欄包含 "請提供貨號")
+function fetchPendingOrders(vendorName) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('進銷存貨');
+  const data = sheet.getRange("A5:I" + sheet.getLastRow()).getValues();
+  
+  // 過濾出符合廠商且 I 欄有關鍵字的資料
+  return data.filter(row => row[0] === vendorName && String(row[8]).includes("請提供貨號"))
+             .map(row => ({
+               cat: row[1],
+               name: row[2],
+               spec: row[3],
+               pkg: row[4],
+               qty: row[7]
+             }));
+}
+
+// 寫入訂貨資料（包含動態增刪列與公式複製功能）
+function submitPurchaseData(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('進銷存貨');
+
+  const lastRow = Math.max(5, sheet.getLastRow());
+  const data = sheet.getRange("A5:I" + lastRow).getValues();
+  let targetRowIndices = []; // 用來儲存原資料的列號
+  
+  for (let i = 0; i < data.length; i++) {
+    // 比對 A欄(廠商) 與 I欄(關鍵字)
+    if (data[i][0] === payload.vendor && String(data[i][8]).includes("請提供貨號")) {
+      targetRowIndices.push(i + 5); // 陣列索引 0 對應試算表的第 5 列，所以要 +5
+    }
+  }
+  
+  const newItemsCount = payload.items.length;
+  const oldItemsCount = targetRowIndices.length;
+  let lastOperatedRow; 
+
+  if (oldItemsCount > 0) {
+    lastOperatedRow = targetRowIndices[0] - 1; // 從第一個原資料的上一列開始參考
+  } else {
+    // 預防萬一：如果完全沒有找到原資料，則回退到尋找最底部的空白列
+    let startRow = 5;
+    const colAData = sheet.getRange("A5:A" + Math.max(5, sheet.getLastRow() + 1)).getValues();
+    for (let j = 0; j < colAData.length; j++) {
+      if (colAData[j][0] === "") break;
+      startRow++;
+    }
+
+    lastOperatedRow = startRow - 1; 
+  }
+
+  // 2. 依序處理新的訂購項目
+  for (let i = 0; i < newItemsCount; i++) {
+    const item = payload.items[i];
+
+    // 準備好 A 到 H 欄的資料陣列
+    const rowData = [
+      [payload.vendor, item.cat, item.name, item.spec, item.pkg, item.expiry, payload.arrival, item.qty]
+    ];
+    
+    if (i < oldItemsCount) {
+      // 情況 A：有原來的列可供覆寫
+      const currentRow = targetRowIndices[i];
+      sheet.getRange(currentRow, 1, 1, 8).setValues(rowData);
+      lastOperatedRow = currentRow; // 更新最後操作的列號      
+    } else {
+      // 情況 B：原來的列不夠，需要新增一列
+      const newRow = lastOperatedRow + 1;
+      sheet.insertRowAfter(lastOperatedRow); // 在下方實體插入一列      
+      sheet.getRange(newRow, 1, 1, 8).setValues(rowData);// 寫入 A 到 H 欄新資料      
+
+      // === 複製公式區塊 === 
+      //I欄是第9欄，L欄是第12欄，範圍寬度 = 12 - 9 + 1 = 4欄
+      const sourceFormulaRange0 = sheet.getRange(lastOperatedRow, 9, 1, 4);
+      const targetFormulaRange0 = sheet.getRange(newRow, 9, 1, 4);
+      sourceFormulaRange0.copyTo(targetFormulaRange0, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+
+      //T欄是第20欄，AD欄是第30欄，範圍寬度 = 30 - 20 + 1 = 11欄
+      const sourceFormulaRange1 = sheet.getRange(lastOperatedRow, 20, 1, 11);
+      const targetFormulaRange1 = sheet.getRange(newRow, 20, 1, 11);
+      sourceFormulaRange1.copyTo(targetFormulaRange1, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+      
+      // AJ欄是第36欄，AS欄是第45欄，範圍寬度 = 45 - 36 + 1 = 10欄
+      const sourceFormulaRange2 = sheet.getRange(lastOperatedRow, 36, 1, 10);
+      const targetFormulaRange2 = sheet.getRange(newRow, 36, 1, 10);
+      sourceFormulaRange2.copyTo(targetFormulaRange2, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+      
+      lastOperatedRow = newRow; // 更新最後操作的列號，確保繼續往下新增
+    }
+  }
+  
+  // 3. 如果原來的列比較多，刪除多餘的列
+  if (oldItemsCount > newItemsCount) {
+    for (let i = oldItemsCount - 1; i >= newItemsCount; i--) {
+      sheet.deleteRow(targetRowIndices[i]);
+    }
+  }
+  
+  // ====== 以下為自動填寫「進貨單據」與背景匯出邏輯 ======
+  const receiptSheet = ss.getSheetByName('進貨單據');
+  let downloadLink = "";
+
+  if (receiptSheet) {
+    // 🌟 關鍵修復 1：先把分頁「暫時」顯示出來，讓 Google 伺服器能拍照
+    receiptSheet.showSheet();
+    SpreadsheetApp.flush(); // 強制更新畫面
+
+    // 將廠商名稱寫入 D3
+    receiptSheet.getRange('D3').setValue(payload.vendor);
+
+    // 重新掃描「進銷存貨」，尋找該廠商且 I 欄包含「請提供貨號」的資料
+    const inventoryData = sheet.getRange("A5:I" + Math.max(5, sheet.getLastRow())).getValues();
+    let targetIValue = "";    
+    for (let i = 0; i < inventoryData.length; i++) {
+      if (inventoryData[i][0] === payload.vendor && String(inventoryData[i][8]).includes("請提供貨號")) {
+        targetIValue = inventoryData[i][8];
+        break; 
+      }
+    }
+
+    // 將找到的 I 欄資料寫入 J3
+    receiptSheet.getRange('J3').setValue(targetIValue);
+    checkVstackBlank();
+    SpreadsheetApp.flush();
+
+    // 執行匯出 (此時分頁是顯示的，伺服器不會報錯了)
+    const exportSettings = { format: 'jpg', targetSheet: '進貨單據' };
+    const exportResult = processPdfExport(exportSettings);
+    
+    downloadLink = exportResult.downloadUrl;
+    checkVstackBlank();
+
+    // 🌟 關鍵修復 2：匯出完成拿到網址後，立刻把它隱藏回去！
+    receiptSheet.hideSheet();
+  }
+
+  // 回傳包含下載網址的物件給前端
+  return {
+    message: "✅ 訂貨單已送出。",
+    downloadUrl: downloadLink
+  };
+}
+
+// 🗑️ 刪除待補貨資料 (由下往上安全刪除)
+function deletePendingOrders(vendor) {
+  if (!vendor) return { success: false, message: "未指定廠商" };
+  
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('進銷存貨');
+  const lastRow = Math.max(5, sheet.getLastRow());
+  const data = sheet.getRange("A5:I" + lastRow).getValues();
+  let deleteCount = 0;
+
+  // 🎯 關鍵邏輯：從最後一筆資料「倒著」掃描回來，避免刪除列時造成索引大亂
+  for (let i = data.length - 1; i >= 0; i--) {
+    if (data[i][0] === vendor && String(data[i][8]).includes("請提供貨號")) {
+      const rowToDelete = i + 5; // 陣列索引 i=0 對應到試算表的第 5 列
+      sheet.deleteRow(rowToDelete);
+      deleteCount++;
+    }
+  }
+
+  if (deleteCount === 0) {
+    return { success: false, message: "找不到該廠商的待補貨資料。" };
+  } else {
+    return { success: true, message: `✅ 成功從資料庫中刪除 ${deleteCount} 筆待補貨資料！` };
+  }
+}

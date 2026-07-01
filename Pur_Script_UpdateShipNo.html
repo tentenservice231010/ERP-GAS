@@ -1,0 +1,78 @@
+<script>
+  let updateShipNoTree = {};
+
+  // 畫面載入初始化
+  function initUpdateShipNoForm() {
+    const msg = document.getElementById('updateShipNoMsg');
+    msg.style.color = "blue";
+    msg.innerText = "⏳ 正在讀取資料...";
+    
+    document.getElementById('newShipNoVal').value = "";
+    document.getElementById('uShipNoSel').innerHTML = '<option value="">--請選擇--</option>';
+    document.getElementById('uDateSel').innerHTML = '<option value="">--請選擇--</option>';
+    
+    google.script.run.withSuccessHandler(data => {
+      updateShipNoTree = data;
+      const vSel = document.getElementById('uVendorSel');
+      vSel.innerHTML = '<option value="">--請選擇--</option>';
+      Object.keys(updateShipNoTree).sort().forEach(v => vSel.add(new Option(v, v)));
+      msg.innerText = "✅ 資料讀取完畢";
+    }).getUpdateShipNoData();
+  }
+
+  // 選擇廠商連動
+  function onUpdateShipNoVendorChange() {
+    const v = document.getElementById('uVendorSel').value;
+    const dSel = document.getElementById('uDateSel');
+    const sSel = document.getElementById('uShipNoSel');    
+    dSel.innerHTML = '<option value="">--請選擇--</option>';
+    sSel.innerHTML = '<option value="">--請選擇--</option>';
+    
+    if (v && updateShipNoTree[v]) {
+      Object.keys(updateShipNoTree[v]).sort().reverse().forEach(d => dSel.add(new Option(d, d)));
+    }
+  }
+
+  // 選擇日期連動
+  function onUpdateShipNoDateChange() {
+    const v = document.getElementById('uVendorSel').value;
+    const d = document.getElementById('uDateSel').value;
+    const sSel = document.getElementById('uShipNoSel');    
+    sSel.innerHTML = '<option value="">--請選擇--</option>';
+    
+    if (v && d && updateShipNoTree[v][d]) {
+      updateShipNoTree[v][d].sort().forEach(s => sSel.add(new Option(s, s)));
+    }
+  }
+
+  // 送出更新
+  function submitUpdateShipNo() {
+    const oldS = document.getElementById('uShipNoSel').value;
+    const newS = document.getElementById('newShipNoVal').value.trim();
+    const btn = document.getElementById('btnUpdateShipNo');
+    const msg = document.getElementById('updateShipNoMsg');
+
+    if (!oldS || !newS) {
+      msg.style.color = "red";
+      msg.innerText = "⚠️ 請確保已選擇原始貨號並填寫新貨號！";
+      return;
+    }
+
+    btn.disabled = true;
+    msg.style.color = "blue";
+    msg.innerText = "⏳ 正在更新雲端資料...";
+
+    google.script.run
+      .withSuccessHandler(res => {
+        msg.style.color = "green";
+        msg.innerText = res;
+        setTimeout(() => google.script.host.close(), 1500);
+      })
+      .withFailureHandler(err => {
+        msg.style.color = "red";
+        msg.innerText = "❌ 錯誤: " + err.message;
+        btn.disabled = false;
+      })
+      .processShipNoUpdate(oldS, newS);
+  }
+</script>

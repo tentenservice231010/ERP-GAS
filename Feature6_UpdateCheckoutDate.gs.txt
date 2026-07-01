@@ -1,0 +1,132 @@
+// ==========================================
+// 顯示更新結帳日期
+// ==========================================
+
+// 顯示更新結帳日期的對話框
+function showUpdateClosingDateDialog() {
+  const htmlOutput = HtmlService.createHtmlOutputFromFile('UpdateClosingDate')
+    .setWidth(400)
+    .setHeight(200);
+  SpreadsheetApp.getUi().showModalDialog(htmlOutput, `📅 更新結帳日期`);
+}
+
+// 取得資料：根據前端傳入的工作表名稱回傳廠商清單與未結帳明細
+function getClosingUpdateData(targetSheetName) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  // 核心修改：依照傳入的名稱來獲取分頁，不依賴當前顯示的畫面
+  const sheet = ss.getSheetByName(targetSheetName); 
+  
+  if (!sheet) return { vendors: [], rawData: [] }; // 防呆機制
+  
+  const sheetName = sheet.getName();
+  const lastRow = sheet.getLastRow();
+  
+  let startRow, idColIdx, closingColIdx, vendorColIdx;
+  const isOrderSheet = (sheetName === '訂單登錄');
+
+  if (sheetName === '進銷存貨') {
+    startRow = 5;
+    vendorColIdx = 0;   // A 欄
+    idColIdx = 8;       // I 欄
+    closingColIdx = 12; // M 欄
+  } else if (isOrderSheet) {
+    startRow = 11;
+    vendorColIdx = 0;   // 假設訂單登錄的廠商也在 A 欄
+    idColIdx = 1;       // B 欄 (訂單編號)
+    closingColIdx = 29; // AD 欄
+  } else {
+    return { vendors: [], rawData: [] };
+  }
+
+  if (lastRow < startRow) return { vendors: [], rawData: [] };
+  
+  // 取得整片資料區間 (確保包含到 AD 欄)
+  const maxCol = Math.max(idColIdx, closingColIdx) + 1;
+  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, maxCol).getValues();  
+  let vendors = new Set();
+  let rawData = [];
+
+  data.forEach(row => {
+    const vendor = row[vendorColIdx] ? row[vendorColIdx].toString().trim() : "";
+    const idValue = row[idColIdx] ? row[idColIdx].toString().trim() : "";
+    const closingDate = row[closingColIdx];
+
+    // 過濾條件：有廠商、沒結帳日、有編號
+    if (vendor && !closingDate && idValue) {
+      vendors.add(vendor);
+      
+      if (isOrderSheet) {
+        // --- 訂單登錄模式：只抓 ID，其餘給空值 ---
+        rawData.push({
+          vendor: vendor,
+          shipNo: idValue, // 介面顯示為編號
+          purDateTs: "",   // 不顯示日期
+          origAmt: "",     // 不顯示金額
+          newAmt: ""       // 不顯示金額
+        });
+      } else {
+        // --- 進銷存貨模式：抓取完整資料 ---
+        const rawPurDate = row[6]; // G 欄
+        let purDateTs = (rawPurDate instanceof Date) ? rawPurDate.getTime() : 0;
+        
+        rawData.push({
+          vendor: vendor,
+          shipNo: idValue,
+          purDateTs: purDateTs,
+          origAmt: parseFloat(row[10]) || 0, // K 欄
+          newAmt: parseFloat(row[11]) || 0  // L 欄
+        });
+      }
+    }
+  });
+
+  return {
+    vendors: Array.from(vendors).sort(),
+    rawData: rawData,
+    sheetName: sheetName
+  };
+}
+
+// 執行更新邏輯
+function processClosingDateUpdate(selectedIds, newClosingDate, targetSheetName) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  // 核心修改：將寫入的目標指定為我們選擇的工作表
+  const sheet = ss.getSheetByName(targetSheetName);
+  const sheetName = sheet.getName();
+  const lastRow = sheet.getLastRow();
+  
+  let startRow, idColNum, closingColNum;
+  if (sheetName === '進銷存貨') {
+    startRow = 5;
+    idColNum = 9;      // I 欄
+    closingColNum = 13; // M 欄
+  } else {
+    startRow = 11;
+    idColNum = 2;       // B 欄
+    closingColNum = 30; // AD 欄
+  }
+
+  if (!newClosingDate) throw new Error("請選擇結帳日期");
+  if (!selectedIds || selectedIds.length === 0) throw new Error("請至少勾選一筆資料");
+  
+  const rangeID = sheet.getRange(startRow, idColNum, lastRow - startRow + 1, 1);
+  const rangeClosing = sheet.getRange(startRow, closingColNum, lastRow - startRow + 1, 1);
+  const valuesID = rangeID.getValues();
+  const valuesClosing = rangeClosing.getValues();
+
+  let updateCount = 0;
+  for (let i = 0; i < valuesID.length; i++) {
+    const currentId = valuesID[i][0].toString().trim();
+    if (selectedIds.includes(currentId)) {
+      valuesClosing[i][0] = newClosingDate; 
+      updateCount++;
+    }
+  }
+
+  if (updateCount > 0) {
+    rangeClosing.setValues(valuesClosing); 
+    return `✅ 更新成功！已將 ${updateCount} 筆資料寫入 ${sheetName} 的結帳日欄位。`;
+  } else {
+    return "❌ 未找到匹配資料。";
+  }
+}

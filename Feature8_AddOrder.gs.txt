@@ -1,0 +1,550 @@
+// ==========================================
+// 開啟訂單管理系統 (預設為小視窗主選單)
+// ==========================================
+function showAddOrderDialog() {
+  const html = HtmlService.createTemplateFromFile('Index')
+      .evaluate()
+      .setWidth(380)  
+      .setHeight(460); 
+  SpreadsheetApp.getUi().showModalDialog(html, '📦 訂單管理系統'); 
+}
+
+// ✨ HTML 模板組合核心函數 (不可刪除)
+function include(filename) {
+  return HtmlService.createHtmlOutputFromFile(filename).getContent();
+}
+
+// 獲取表單初始資料 (🚀 高效能加速版)
+function getOrderInitData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  // 1. 取得【庫存統計】的階層結構與庫存
+  const stockSheet = ss.getSheetByName('庫存統計');
+  const stockLastRow = stockSheet.getLastRow();
+  const productTree = {};
+  const stockMap = {}; 
+
+  if (stockLastRow >= 2) {
+    const stockData = stockSheet.getRange(2, 41, stockLastRow - 1, 4).getValues(); // 41=AO
+    
+    stockData.forEach((row, index) => {
+      const name = row[0] ? row[0].toString().trim() : "";
+      const spec = row[1] ? row[1].toString().trim() : "";
+      const pkg = row[2] ? row[2].toString().trim() : "";
+      
+      if (name) {
+        if (!productTree[name]) productTree[name] = {};
+        if (!productTree[name][spec]) productTree[name][spec] = [];
+        if (pkg && !productTree[name][spec].includes(pkg)) {
+          productTree[name][spec].push(pkg);
+        }
+      }
+
+      if (index >= 2 && name && spec) {
+        const qty = Number(row[3]) || 0; // AR欄
+        const stockKey = name + "|" + spec + "|" + pkg;
+        if (stockMap[stockKey]) {
+          stockMap[stockKey] += qty;
+        } else {
+          stockMap[stockKey] = qty;
+        }
+      }
+    });
+  }
+
+  // 2. 取得【商品登錄】的綜合資料
+  const itemSheet = ss.getSheetByName('商品登錄');
+  const itemLastRow = itemSheet.getLastRow();  
+  const priceMap = {}; 
+  const shippingTree = {};
+  const remarksSet = new Set();
+  const storeDiscountsSet = new Set();
+  const feeRules = []; 
+
+  if (itemLastRow >= 2) {
+    const itemData = itemSheet.getRange(2, 1, itemLastRow - 1, 51).getValues();
+    
+    itemData.forEach(row => {
+      const pName = row[2];
+      const sMethod = row[3];
+      const sSub = row[4];
+      if (pName) {
+        if (!shippingTree[pName]) shippingTree[pName] = {};
+        shippingTree[pName][sMethod] = sSub || 0;
+      }
+
+      if (row[7]) storeDiscountsSet.add(row[7].toString());
+
+      const platform = row[10]; 
+      const feeType = row[14];  
+      if (platform && feeType) {
+        feeRules.push({
+          platform: platform.toString().trim(),
+          paymentMethod: row[11] ? row[11].toString().trim() : "", 
+          startDate: row[12] ? new Date(row[12]).getTime() : 0,    
+          endDate: row[13] ? new Date(row[13]).getTime() : 4102444800000, 
+          feeType: feeType.toString().trim(),                      
+          rate: row[15] !== "" ? row[15].toString().trim() : "0" 
+        });
+      }
+
+      if (row[16]) remarksSet.add(row[16].toString());
+
+      const name = row[42];
+      const spec = row[44];
+      if (name && spec) {
+        const cost2 = row[49];
+        const cost1 = row[47] || 0;
+        const cost = (cost2 !== "" && cost2 !== null) ? cost2 : cost1;
+        const price = row[50] || 0;
+        priceMap[name + "|" + spec] = { price: price, cost: cost };
+      }
+    });
+  }
+
+  // 3. 取得【訂單登錄】近兩個月總銷量
+  const orderSheet = ss.getSheetByName('訂單登錄');
+  const orderLastRow = orderSheet.getLastRow();
+  const salesMap = {};
+  const lastUsedPriceMap = {}; 
+
+  if (orderLastRow >= 11) {
+    const orderData = orderSheet.getRange(11, 1, orderLastRow - 10, 50).getValues();
+    
+    const now = new Date();
+    const thirtyDaysAgo = new Date(now);
+    thirtyDaysAgo.setDate(now.getDate() - 30);    
+    const sixtyDaysAgo = new Date(now);
+    sixtyDaysAgo.setDate(now.getDate() - 60);
+
+    orderData.forEach(row => {
+      const name = row[7] ? row[7].toString().trim() : "";
+      const spec = row[8] ? row[8].toString().trim() : "";
+      const pkg = row[9] ? row[9].toString().trim() : "";
+      const qty = Number(row[14]) || 0;
+      const completeDate = row[29];
+      
+      const price = row[44];
+      const cost = row[45];
+
+      if (name) {
+        const priceKey = name + "|" + spec;
+        if (price !== "" && price !== null) {
+          lastUsedPriceMap[priceKey] = {
+            price: price,
+            cost: (cost !== "" && cost !== null) ? cost : 0
+          };
+        }
+
+        if (completeDate !== "" && completeDate !== null) {
+          const cDate = new Date(completeDate);
+          if (cDate >= sixtyDaysAgo) {
+            const salesKey = name + "|" + spec + "|" + pkg;
+            if (!salesMap[salesKey]) {
+              salesMap[salesKey] = { recent: 0, past: 0 };
+            }
+            if (cDate >= thirtyDaysAgo) {
+              salesMap[salesKey].recent += qty;
+            } else {
+              salesMap[salesKey].past += qty;
+            }
+          }
+        }
+      }
+    });
+  }
+
+  return { 
+    productTree, 
+    priceMap, 
+    lastUsedPriceMap, 
+    shippingTree,
+    stockMap, 
+    salesMap, 
+    feeRules, 
+    remarks: [...remarksSet].filter(String),
+    storeDiscounts: [...storeDiscountsSet].filter(String) 
+  };
+}
+
+// 取得買家歷史購買紀錄
+function getBuyerHistory(buyerAcc, excludeOrderNo) {
+  if (!buyerAcc) return { count: 0, lastDate: "", items: [] };
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const orderSheet = ss.getSheetByName('訂單登錄');
+  const lastRow = orderSheet.getLastRow();
+  if (lastRow < 11) return { count: 0, lastDate: "", items: [] };
+  const data = orderSheet.getRange(11, 1, lastRow - 10, 15).getValues();
+
+  let uniqueOrders = new Set(); 
+  let latestOrderNo = null;
+  let latestDateValue = 0;
+  let latestDateStr = "";
+
+  data.forEach(row => {
+    const colA = row[0]; 
+    const orderNo = row[1] ? row[1].toString().trim() : ""; 
+    const buyer = row[3] ? row[3].toString().trim() : ""; 
+    const orderDate = row[5]; 
+
+    if (colA !== "" && buyer === buyerAcc.trim() && orderNo !== excludeOrderNo) {
+      if (orderNo) uniqueOrders.add(orderNo); 
+
+      if (orderDate) {
+        const dTime = new Date(orderDate).getTime();
+        if (!isNaN(dTime) && dTime > latestDateValue) {
+          latestDateValue = dTime;
+          latestOrderNo = orderNo;
+          
+          const d = new Date(orderDate);
+          latestDateStr = d.getFullYear() + '-' + 
+                         (d.getMonth() + 1).toString().padStart(2, '0') + '-' + 
+                         d.getDate().toString().padStart(2, '0');
+        }
+      }
+    }
+  });
+
+  let latestItems = [];
+  if (latestOrderNo) {
+    data.forEach(row => {
+      const orderNo = row[1] ? row[1].toString().trim() : "";
+      if (orderNo === latestOrderNo) {
+        const name = row[7] ? row[7].toString().trim() : ""; 
+        const spec = row[8] ? row[8].toString().trim() : ""; 
+        const pkg = row[9] ? row[9].toString().trim() : "";  
+        const qty = row[14] || 0;                            
+        
+        if (name) {
+          latestItems.push({
+            name: name,
+            spec: spec,
+            pkg: pkg,
+            qty: qty
+          });
+        }
+      }
+    });
+  }
+
+  return {
+    count: uniqueOrders.size,
+    lastDate: latestDateStr,
+    items: latestItems
+  };
+}
+
+// 刪除訂單功能：1. 取得目前所有可刪除的訂單編號
+function getDeletableOrders() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單登錄');
+  const lastRow = sheet.getLastRow();  
+  if (lastRow < 11) return [];  
+
+  const data = sheet.getRange(11, 1, lastRow - 10, 30).getValues();  
+  const allOrders = new Set();    
+  const closedOrders = new Set(); 
+
+  data.forEach(row => {
+    const orderNo = row[1] ? row[1].toString().trim() : ""; 
+    const completeDate = row[29]; 
+
+    if (orderNo) {
+      allOrders.add(orderNo); 
+      if (completeDate !== "" && completeDate !== null) {
+        closedOrders.add(orderNo);
+      }
+    }
+  });
+  
+  const deletableOrders = [];
+  allOrders.forEach(orderNo => {
+    if (!closedOrders.has(orderNo)) {
+      deletableOrders.push(orderNo);
+    }
+  });
+  
+  return deletableOrders.sort().reverse(); 
+}
+
+// 刪除訂單功能：2. 執行刪除所選訂單的所有列
+function processDeleteAndReturn(payload) {
+  const orderNos = payload.orderNos; 
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  if (payload.isReturn) {
+    const returnSheet = ss.getSheetByName('退貨請款');
+    if (!returnSheet) return "❌ 找不到名為「退貨請款」的工作表！";
+    
+    const formattedReturnDate = payload.returnDate.replace(/-/g, '/');
+    const rDate = new Date(payload.returnDate);
+    rDate.setMonth(rDate.getMonth() + 1); 
+    const subsidyDate = `${rDate.getFullYear()}/${String(rDate.getMonth() + 1).padStart(2, '0')}/10`;
+
+    const returnData = [];
+    orderNos.forEach(no => {
+      returnData.push([no, formattedReturnDate, payload.returnFee, subsidyDate]); 
+    });
+    
+    const lastRow = returnSheet.getLastRow();
+    const startRow = lastRow < 1 ? 2 : lastRow + 1; 
+    returnSheet.getRange(startRow, 1, returnData.length, 4).setValues(returnData);
+  }
+  
+  const sheet = ss.getSheetByName('訂單登錄');
+  const lastDataRow = sheet.getLastRow();  
+  if (lastDataRow < 11) return payload.isReturn ? "✅ 退貨寫入成功，但無訂單可刪除" : "✅ 無訂單可刪除";  
+  const data = sheet.getRange(11, 1, lastDataRow - 10, 2).getValues(); 
+  let rowsToDelete = [];
+  
+  for (let i = 0; i < data.length; i++) {
+    const rowOrderNo = data[i][1] ? data[i][1].toString().trim() : "";
+    if (orderNos.includes(rowOrderNo)) {
+      rowsToDelete.push(11 + i); 
+    }
+  }
+  
+  rowsToDelete.sort((a, b) => b - a).forEach(r => sheet.deleteRow(r));
+  
+  if (payload.isReturn) {
+    return `✅ 成功！已將 ${orderNos.length} 筆訂單寫入退貨請款，並完成刪除。`;
+  } else {
+    return `✅ 成功永久刪除 ${orderNos.length} 筆訂單。`;
+  }
+}
+
+// 修改訂單：1. 讀取特定訂單資料回傳給前端
+function getOrderDataForModify(orderNo) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單登錄');
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 11) return null;
+  
+  const readCols = Math.max(sheet.getLastColumn(), 64); 
+  const data = sheet.getRange(11, 1, lastRow - 10, readCols).getValues();
+
+  let templateRow = null; 
+  let items = [];
+  const targetNo = String(orderNo).trim();
+  
+  data.forEach(row => {
+    if (row[1] && row[1].toString().trim() === targetNo) {
+      if (!templateRow) {
+        templateRow = row.map(cell => {
+          if (cell instanceof Date) return Utilities.formatDate(cell, Session.getScriptTimeZone(), "yyyy-MM-dd");
+          return cell;
+        });
+      }
+      
+      items.push({
+        name: row[7] !== undefined ? row[7] : "",       
+        spec: row[8] !== undefined ? row[8] : "",       
+        pkg: row[9] !== undefined ? row[9] : "",        
+        qty: row[14] !== undefined ? row[14] : "",      
+        remark: row[30] !== undefined ? row[30] : "",   
+        price: row[44] !== undefined ? row[44] : "",    
+        cost: row[45] !== undefined ? row[45] : ""      
+      });
+    }
+  });
+  
+  return { templateRow: templateRow, items: items }; 
+}
+
+// 🚀 核心共用引擎：統一處理「新增」與「修改」的寫入邏輯
+function buildAndWriteOrderRowSafe(sheet, targetRow, payload, item, index) {
+  const c = payload.common;
+  const p = payload.payments;
+  const f = payload.fees;
+  const t = payload.totals;
+
+  sheet.getRange(targetRow, 2).setValue(c.orderNo);
+  sheet.getRange(targetRow, 4).setValue(c.buyerAcc);
+
+  const f_k = [[ c.orderDate, c.shipDate, item.name, item.spec, item.pkg, c.time ]];
+  sheet.getRange(targetRow, 6, 1, 6).setValues(f_k);
+
+  const m_o = [[ c.platform, c.shipMethod, item.qty ]];
+  sheet.getRange(targetRow, 13, 1, 3).setValues(m_o);
+
+  let p_ac = new Array(14).fill(""); 
+  
+  if (index === 0) {
+    p_ac = [
+      t.amountP,         
+      p.buyerVal,        
+      f.sellerShipR,     
+      p.subsidyVal,      
+      p.discountVal,     
+      p.uPlatformVal,    
+      p.storeVal,        
+      f.transaction,     
+      f.activity,        
+      f.cashflow,        
+      f.total > 0 ? f.total : "", 
+      t.cost,            
+      t.profit,          
+      t.margin           
+    ];
+  }
+  sheet.getRange(targetRow, 16, 1, 14).setValues([p_ac]);
+
+  sheet.getRange(targetRow, 31).setValue(item.remark);
+  sheet.getRange(targetRow, 45, 1, 2).setValues([[ item.price, item.cost ]]);
+
+  const fontSize = getOptimalFontSize(item.name);
+  sheet.getRange(targetRow, 8).setFontSize(fontSize);
+}
+
+// 修改訂單：智慧比對與差異更新引擎
+function updateModifiedOrder(payload) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單登錄');
+  const orderNo = payload.orderNo;
+  const newItems = payload.items; 
+  
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 11) return "❌ 表單內無資料可修改";
+  
+  const lastCol = sheet.getLastColumn();
+  const data = sheet.getRange(11, 1, lastRow - 10, lastCol).getValues();
+  let oldRows = [];
+  
+  for (let i = 0; i < data.length; i++) {
+    if (data[i][1] && data[i][1].toString().trim() === orderNo) {
+      oldRows.push({ rowIdx: 11 + i, name: data[i][7], spec: data[i][8], pkg: data[i][9] });
+    }
+  }
+  
+  if (oldRows.length === 0) return "❌ 找不到原始訂單資料";
+  
+  let rowsToDelete = [];
+  oldRows.forEach(old => {
+    const isExist = newItems.find(n => n.name === old.name && n.spec === old.spec && n.pkg === old.pkg);
+    if (!isExist) rowsToDelete.push(old.rowIdx);
+  });
+  rowsToDelete.sort((a, b) => b - a).forEach(r => sheet.deleteRow(r));
+  
+  const currentLastRow = sheet.getLastRow();
+  const currentData = sheet.getRange(11, 1, currentLastRow - 10, lastCol).getValues();
+  let currentOldRows = [];
+
+  for (let i = 0; i < currentData.length; i++) {
+    if (currentData[i][1] && currentData[i][1].toString().trim() === orderNo) {
+      currentOldRows.push({ rowIdx: 11 + i, name: currentData[i][7], spec: currentData[i][8], pkg: currentData[i][9] });
+    }
+  }
+
+  let nextEmptyRow = 11;
+  const bData = sheet.getRange("B11:B" + Math.max(11, sheet.getLastRow() + 1)).getValues();
+  for (let i = 0; i < bData.length; i++) {
+    if (bData[i][0] === "") break;
+    nextEmptyRow++;
+  }
+
+  newItems.forEach((newItem, index) => {
+    const matchIdx = currentOldRows.findIndex(old => newItem.name === old.name && newItem.spec === old.spec && newItem.pkg === old.pkg);
+    if (matchIdx !== -1) {
+      const targetRow = currentOldRows[matchIdx].rowIdx;
+      buildAndWriteOrderRowSafe(sheet, targetRow, payload, newItem, index);
+    } else {
+      buildAndWriteOrderRowSafe(sheet, nextEmptyRow, payload, newItem, index);
+      nextEmptyRow++; 
+    }
+  });
+  
+  return "✅ 訂單修改完成！";
+}
+
+// ==========================================
+// 📅 模組 A：訂單結帳專用後端引擎 (✨去重複核心更新版)
+// ==========================================
+function getOrderClosingData() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單登錄');
+  if (!sheet) return [];
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 11) return [];
+
+  // B欄(2)是編號，AD欄(30)是結帳日
+  const data = sheet.getRange(11, 2, lastRow - 10, 29).getValues(); 
+  let uniqueOrders = new Set(); // 👈 這裡使用了 Set 來做「去重複過濾」，保證 UI 畫面單號不重複
+
+  data.forEach(row => {
+    const idValue = row[0] ? row[0].toString().trim() : ""; 
+    const closingDate = row[28]; 
+    if (idValue && !closingDate) {
+      uniqueOrders.add(idValue); // 重複出現的單號會自動被 Set 機制忽略
+    }
+  });
+  return Array.from(uniqueOrders).sort().reverse(); 
+}
+
+// 執行【訂單登錄】結帳日期寫入
+function processOrderClosingUpdate(selectedIds, newClosingDate) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單登錄');
+  const lastRow = sheet.getLastRow();
+  
+  if (lastRow < 11) throw new Error("無資料可更新");
+
+  const rangeID = sheet.getRange(11, 2, lastRow - 10, 1);    // B欄
+  const rangeClosing = sheet.getRange(11, 30, lastRow - 10, 1); // AD欄
+  
+  const valuesID = rangeID.getValues();
+  const valuesClosing = rangeClosing.getValues();
+
+  let updateCount = 0;
+  for (let i = 0; i < valuesID.length; i++) {
+    const currentId = valuesID[i][0].toString().trim();
+    if (selectedIds.includes(currentId)) {
+      valuesClosing[i][0] = newClosingDate; 
+      updateCount++;
+    }
+  }
+
+  if (updateCount > 0) {
+    rangeClosing.setValues(valuesClosing); 
+    return `✅ 成功！已將 ${updateCount} 筆訂單押上結帳日。`;
+  } else {
+    return "❌ 未找到匹配的訂單。";
+  }
+}
+
+// 寫入資料到【訂單登錄】
+function submitNewOrderData(orderPayload) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單登錄');
+  let startRow = 11;
+  const colBData = sheet.getRange("B11:B" + Math.max(11, sheet.getLastRow() + 1)).getValues();
+
+  for (let i = 0; i < colBData.length; i++) {
+    if (colBData[i][0] === "") break;
+    startRow++;
+  }
+
+  orderPayload.items.forEach((item, index) => {
+    const currentRow = startRow + index;
+    buildAndWriteOrderRowSafe(sheet, currentRow, orderPayload, item, index);
+  });
+  
+  return "✅ 訂單已成功寫入";
+}
+
+// 輔支函數：智慧計算儲存格最適字體大小
+function getOptimalFontSize(text) {
+  if (!text) return 14; 
+  let widthScore = 0;
+  for (let i = 0; i < text.length; i++) {
+    widthScore += text.charCodeAt(i) > 255 ? 2 : 1.1;
+  }
+  
+  const maxSafeScore = 22; 
+  const defaultSize = 14;
+  const minSize = 6;       
+
+  if (widthScore <= maxSafeScore) {
+    return defaultSize; 
+  } else {
+    let newSize = Math.floor(defaultSize * (maxSafeScore / widthScore));
+    if (newSize >= defaultSize) {
+      newSize = defaultSize - 2;
+    }
+    return newSize < minSize ? minSize : newSize;
+  }
+}

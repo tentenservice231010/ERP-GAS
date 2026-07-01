@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  
+  <!-- 載入 CSS 樣式 -->
+  <?!= include('Style'); ?>
+</head>
+
+<body>
+  <!-- 共用的載入動畫 -->
+  <div id="loading" style="display:none;">⌛ 系統載入中，請稍候...</div>
+  
+  <!-- ================= 主表單  ================= -->  
+  <div id="landingMenu" style="max-width: 400px; margin: 30px auto; text-align: center;">
+    <button class="menu-btn" style="background:#4CAF50;" onclick="navToAdd()">➕ 新增訂單資料</button>
+    <button class="menu-btn" style="background:#FF9800;" onclick="navToModify()">✏️ 修改歷史訂單</button>
+    <button class="menu-btn" style="background:#f44336;" onclick="navToDelete()">🗑️ 刪除歷史訂單</button>
+    <button class="menu-btn" style="background:#2196F3;" onclick="navToOrderClosing()">📅 更新結帳日期</button>
+  </div>
+  
+  <!-- 載入各個畫面區塊 -->
+  <?!= include('Form_Main'); ?>
+  <?!= include('Form_Modify'); ?>
+  <?!= include('Form_Delete'); ?>
+  <?!= include('Form_OrderClosing'); ?>
+
+  <!-- 載入 JavaScript 邏輯 -->
+  <?!= include('Script_Global'); ?> 
+  <?!= include('Script_Form'); ?>   
+  <?!= include('Script_Delete'); ?> 
+  <?!= include('Script_OrderClosing'); ?>
+</body>
+</html>

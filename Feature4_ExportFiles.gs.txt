@@ -1,0 +1,238 @@
+// ==========================================
+// 匯出分頁檔案格式
+// ==========================================
+
+function showPdfSettingsDialog() {
+  // 匯出設定不需要變數，可以直接用 createHtmlOutputFromFile 讀取靜態檔案
+  const htmlOutput = HtmlService.createHtmlOutputFromFile('PdfSettingsDialog')
+    .setWidth(500)
+    .setHeight(600);
+  SpreadsheetApp.getUi().showModalDialog(htmlOutput, '📄 匯出自訂設定');
+}
+
+// 💡 設定基礎資料夾 ID
+const FOLDER_PDF_ID = '18Vh8plEXemHvIdoJ8ybwKUrwp2Ylavi_'; 
+const FOLDER_JPG_ID = '1E9iIm2UM-cYcwkNDgi3lEdKTRd8EhUVc'; 
+
+function processPdfExport(settings) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = settings.targetSheet ? ss.getSheetByName(settings.targetSheet) : ss.getActiveSheet();
+  const sheetName = sheet.getName();
+  
+  // 1. 取得基礎資料 (D3 為廠商, D4 為日期)
+  const vendorName = sheet.getRange("D3").getValue().toString().trim() || "未知名廠商";
+  const dateVal = sheet.getRange("D4").getValue();
+  const now = dateVal instanceof Date ? dateVal : new Date();  
+  const dateString = Utilities.formatDate(now, Session.getScriptTimeZone(), 'yyyyMMdd');
+  const yearStr = Utilities.formatDate(now, Session.getScriptTimeZone(), 'yyyy年');
+  const monthStr = Utilities.formatDate(now, Session.getScriptTimeZone(), 'MM月');
+
+  // --- 步驟 A: 匯出前預處理 (隱藏空白列) ---
+  let hiddenRowsState = []; // 用於記錄哪些列被我們手動隱藏了
+  if (sheetName === '進貨單據') {
+    hiddenRowsState = applyDynamicView(sheet);
+    SpreadsheetApp.flush(); // 強制更新介面
+  }
+
+  try {// --- 步驟 B: 執行匯出 ---
+    const pdfUrl = getExportUrl(settings);
+    const options = {
+      headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` },
+      muteHttpExceptions: true
+    };    
+    const pdfResponse = UrlFetchApp.fetch(pdfUrl, options);
+    const pdfBlob = pdfResponse.getBlob().setName(`${dateString}_${sheetName}.pdf`);
+    let targetFile;
+
+    if (settings.format === 'pdf') {
+      // PDF 儲存邏輯
+      const targetFolder = getOrCreateFolderStack(FOLDER_PDF_ID, [yearStr, sheetName]);
+      deleteExistingFile(targetFolder, pdfBlob.getName());
+      targetFile = targetFolder.createFile(pdfBlob);
+    } else {
+      // JPG 儲存邏輯
+      const targetFolder = getOrCreateFolderStack(FOLDER_JPG_ID, [vendorName, yearStr, monthStr]);
+      targetFile = convertPdfToJpg(pdfBlob, targetFolder, `${dateString}_${sheetName}.jpg`);
+    }
+
+    return {
+      status: 'success',
+      fileName: targetFile.getName(),
+      downloadUrl: `https://drive.google.com/uc?export=download&id=${targetFile.getId()}`
+    };
+
+  } catch (e) {
+    throw new Error("匯出失敗: " + e.message);
+  } finally {
+    // --- 步驟 C: 還原介面 (不論成功失敗都要還原) ---
+    if (sheetName === '進貨單據') {
+      resetDynamicView(sheet);
+      sheet.getRangeList(["D3", "J3"]).clearContent();
+    }
+  }
+}
+
+// 處理「進貨單據」的動態顯示邏輯 (依據廠商固定隱藏)
+function applyDynamicView(sheet) {
+  // 1. 取得廠商名稱 (從 D3 欄位)
+  const vendorName = sheet.getRange("D3").getValue().toString().trim();
+  
+  const iStart = 18;
+  const iEnd = 24;
+
+  // 2. 先將 18~24 列全部展開，並清除舊有的底部邊框 (G~L 欄)
+  sheet.showRows(iStart, (iEnd - iStart + 1));
+  sheet.getRange(iStart, 7, (iEnd - iStart + 1), 6).setBorder(null, null, false, null, null, null);
+
+  let lastVisibleRow;
+
+  // 3. 根據廠商決定隱藏的列數與最後畫線的列
+  if (vendorName === "仙德曼") {
+    // 🎯 仙德曼專屬：隱藏 21, 22, 23 列 (共 3 列)
+    sheet.hideRows(21, 3);
+    lastVisibleRow = 20; // 畫線畫在第 20 列底部
+  } else {
+    // 🎯 其他廠商：隱藏 22, 23 列 (共 2 列)
+    sheet.hideRows(22, 2);
+    lastVisibleRow = 21; // 畫線畫在第 21 列底部
+  }
+
+  sheet.getRange(24, 7, 1, 6).setBorder(null, null, true, null, null, null, "black", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+}
+
+// 還原「進貨單據」的原始顯示狀態
+function resetDynamicView(sheet) {
+  const iStart = 18;
+  const iEnd = 24;
+  sheet.showRows(iStart, (iEnd - iStart + 1));
+  
+  // 還原 G18:L24 的完整外框
+  const fullRange = sheet.getRange(iStart, 7, (iEnd - iStart + 1), 6);
+  fullRange.setBorder(true, true, true, true, null, null, "black", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  SpreadsheetApp.flush();
+}
+
+// 將 PDF Blob 轉換為 JPG 並存入目標資料夾
+function convertPdfToJpg(pdfBlob, targetFolder, fileNameJPG) {
+  const tempFolder = DriveApp.getFolderById(FOLDER_PDF_ID);
+  const tempFile = tempFolder.createFile(pdfBlob);
+  tempFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  
+  const fileId = tempFile.getId();
+  let jpgBlob = null;
+
+  // 嘗試取得預覽圖 (最多 6 次)
+  for (let i = 0; i < 6; i++) {
+    Utilities.sleep(2500);
+    const file = Drive.Files.get(fileId, {fields: 'thumbnailLink'});
+    if (file.thumbnailLink) {
+      const highResUrl = file.thumbnailLink.replace(/=s\d+$/, "=s3000");
+      const imgResponse = UrlFetchApp.fetch(highResUrl, {
+        headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` }
+      });
+      jpgBlob = imgResponse.getBlob().setName(fileNameJPG);
+      break;
+    }
+  }
+
+  tempFile.setTrashed(true); // 刪除暫存 PDF
+
+  if (jpgBlob) {
+    deleteExistingFile(targetFolder, fileNameJPG);
+    return targetFolder.createFile(jpgBlob);
+  } else {
+    throw new Error("無法產生 JPG，請稍後再試。");
+  }
+}
+
+// 輔助函式：遞迴檢查或建立資料夾層級
+function getOrCreateFolderStack(baseFolderId, pathArray) {
+  let currentFolder = DriveApp.getFolderById(baseFolderId);
+  for (let i = 0; i < pathArray.length; i++) {
+    const folderName = pathArray[i];
+    const subFolders = currentFolder.getFoldersByName(folderName);
+    
+    if (subFolders.hasNext()) {
+      currentFolder = subFolders.next();
+    } else {
+      currentFolder = currentFolder.createFolder(folderName);
+    }
+  }
+  return currentFolder;
+}
+
+// 輔助函式：刪除指定資料夾內的同名檔案
+function deleteExistingFile(folder, fileName) {
+  const files = folder.getFilesByName(fileName);
+  while (files.hasNext()) {
+    files.next().setTrashed(true);
+  }
+}
+
+// 預覽功能 (JPG 預覽會直接回傳 PDF 連結作為參考，或提示 JPG 不支援直接 URL 預覽)
+function previewPdf(settings) {
+  if (settings.format === 'jpg') {
+    return "IMAGE_PREVIEW_NOTE"; // 告訴前端顯示提示
+  }
+  return getExportUrl(settings);
+}
+
+// 輔助函式：將數字欄位索引轉換為試算表欄位字母 (例如: 1 -> A, 27 -> AA, 30 -> AD)
+function getColumnName(col) {
+  let letter = '';
+  while (col > 0) {
+    let temp = (col - 1) % 26;
+    letter = String.fromCharCode(65 + temp) + letter;
+    col = Math.floor((col - temp - 1) / 26);
+  }
+  return letter;
+}
+
+// URL 產生器：
+function getExportUrl(settings) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = settings.targetSheet ? ss.getSheetByName(settings.targetSheet) : ss.getActiveSheet();
+  const sheetId = sheet.getSheetId();
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+
+  // 使用 getColumnName 確保超過 Z 欄 (26) 也能正確轉換
+  const lastColLetter = getColumnName(lastCol);
+
+  // 基礎參數
+  let urlParams = [
+    'exportFormat=pdf',
+    'format=pdf',
+    `gid=${sheetId}`,
+    `range=A1:${lastColLetter}${lastRow}`, // 修正這裡：改用 lastColLetter
+    'gridlines=false',
+    'horizontal_alignment=CENTER',
+    'vertical_alignment=TOP'
+  ];
+
+  if (settings.format === 'jpg') {
+      const A6_WIDTH_PT = 420; 
+      const A6_HEIGHT_PT = 200;
+
+      urlParams.push(
+        'portrait=false',            // 強制橫向
+        'top_margin=0', 'bottom_margin=0', 'left_margin=0', 'right_margin=0',
+        'fitw=true', 
+        'fith=true',
+        `pagewidth=${A6_WIDTH_PT}`, 
+        `pageheight=${A6_HEIGHT_PT}`    
+      );
+    } else {
+      urlParams.push(
+        `portrait=${settings.portrait}`,           // 使用者選的方向
+        `top_margin=${settings.topMargin}`,       // 使用者填的上邊距
+        `bottom_margin=${settings.bottomMargin}`, // 使用者填的下邊距
+        'left_margin=0.5',
+        'right_margin=0.5',
+        'size=A4',                                 // PDF 固定用 A4 (或依需求改 A5)
+        'fitw=true'
+      );
+    }
+
+  return `https://docs.google.com/spreadsheets/d/${ss.getId()}/export?` + urlParams.join('&');
+}

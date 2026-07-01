@@ -1,0 +1,18 @@
+<div id="delete-form" style="display:none; max-width: 500px; margin: 0 auto;">
+  <div class="back-btn" onclick="navToMenu()">🔙 返回主選單</div>
+
+  <div class="section">
+    <h4 style="color: #f44336; border-bottom-color: #ffcdd2;">🗑️ 選擇欲刪除待補資料的廠商</h4>
+    
+    <div style="margin-bottom: 15px; color: #666; font-size: 13px;">
+      ⚠️ 注意：此動作會將該廠商所有狀態為「請提供貨號」的資料從試算表中永久實體刪除。
+    </div>
+
+    <select id="deleteVendorSel" style="width:100%; padding:10px; margin-bottom:20px; font-size:16px; border: 1px solid #f44336; border-radius: 4px; box-sizing: border-box; height: 45px;">
+      <option value="">-- 請選擇廠商 --</option>
+    </select>
+    
+    <button class="submit" style="background:#f44336;" onclick="submitDeletePurchase()">🗑️ 永久刪除並執行</button>
+  </div>
+  <div id="deleteMsg" style="text-align:center; margin-top:10px; font-weight: bold;"></div>
+</div>

@@ -1,0 +1,72 @@
+// ==========================================
+// 更新寄送貨號
+// ==========================================
+
+function showUpdateShipNoDialog() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  // 改為從 UpdateShipNo.html 讀取
+  const htmlOutput = HtmlService.createHtmlOutputFromFile('UpdateShipNo')
+    .setWidth(500)
+    .setHeight(600);
+  SpreadsheetApp.getUi().showModalDialog(htmlOutput, '📦 更新寄送貨號');
+}
+
+// 取得聯動選單資料：廠商 -> 日期 -> 貨號 (過濾"請提供貨號")
+function getUpdateShipNoData() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('進銷存貨');
+  const lastRow = sheet.getLastRow();
+  const startRow = 5;
+  if (lastRow < startRow) return {};
+  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, 9).getValues();
+  let tree = {};
+
+  data.forEach(row => {
+    const vendor = row[0].toString().trim();      // A
+    const rawDate = row[6];                       // G
+    const shipNo = row[8].toString().trim();      // I
+
+    if (vendor && shipNo.includes("請提供貨號")) {
+      let dateStr = "無日期";
+      if (rawDate instanceof Date) {
+        dateStr = Utilities.formatDate(rawDate, Session.getScriptTimeZone(), "yyyy/MM/dd");
+      }
+
+      if (!tree[vendor]) tree[vendor] = {};
+      if (!tree[vendor][dateStr]) tree[vendor][dateStr] = [];
+      
+      if (!tree[vendor][dateStr].includes(shipNo)) {
+        tree[vendor][dateStr].push(shipNo);
+      }
+    }
+  });
+  return tree;
+}
+
+// 執行更新邏輯：將新貨號寫入 S 欄
+function processShipNoUpdate(oldShipNo, newShipNoValue) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('進銷存貨');
+  const lastRow = sheet.getLastRow();
+  const startRow = 5;  
+  if (!newShipNoValue) throw new Error("請輸入新的貨號");
+
+  const rangeI = sheet.getRange(startRow, 9, lastRow - startRow + 1, 1);
+  const valuesI = rangeI.getValues();
+  const rangeS = sheet.getRange(startRow, 19, lastRow - startRow + 1, 1);
+  const valuesS = rangeS.getValues();
+
+  let updateCount = 0;
+  for (let i = 0; i < valuesI.length; i++) {
+    if (valuesI[i][0].toString().trim() === oldShipNo) {
+      valuesS[i][0] = newShipNoValue;
+      updateCount++;
+    }
+  }
+
+  if (updateCount > 0) {
+    rangeS.setValues(valuesS);
+    return `✅ 更新成功！已將 ${updateCount} 筆資料更新為：${newShipNoValue}`;
+  } else {
+    return "❌ 找不到匹配的原始貨號。";
+  }
+}

@@ -1,0 +1,40 @@
+<!-- ================= 更新結帳日期 ================= -->
+
+<div id="order-closing-form" style="display:none; max-width: 500px; margin: 0 auto; background: #f9f9f9; padding: 20px; border-radius: 8px;">
+  
+  <div class="back-btn" onclick="navToMenu()">🔙 返回主選單</div>
+  
+  <h3 style="text-align: center; color: #333; margin-top: 0;">📅 更新訂單結帳日</h3>
+
+  <div class="form-group">    
+    <div class="list-header">
+      <div>
+        <span class="select-all" onclick="toggleAllOrders(true)">全選</span> | 
+        <span class="select-all" onclick="toggleAllOrders(false)">取消全選</span>
+      </div>
+      <div>
+        <input type="text" id="ocSearchInput" class="search-input" placeholder="🔍 搜尋編號..." oninput="filterOcList()">
+      </div>
+    </div>
+
+    <div id="ocList" class="checkbox-container">
+      <!-- 清單動態生成於此 -->
+    </div>
+
+    <div class="order-info-box">
+      <div>可勾選訂單編號共計：<b id="countAll">0</b> 筆</div>
+      <div>目前勾選共計：<b id="countChecked">0</b> 筆</div>
+      <div class="selected-list">已選編號：<span id="displaySelected">無</span></div>
+    </div>
+  </div>
+
+  <hr>
+
+  <div class="form-group">
+    <label>✍️ 選擇結帳日期</label>
+    <input type="date" id="ocDate">
+  </div>
+
+  <button id="ocBtnSub" onclick="submitOrderClosing()" style="width: 100%; padding: 12px; background: #4CAF50; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; font-weight: bold;">確認更新結帳日</button>
+  <div id="ocMsg" style="margin-top: 15px; text-align: center; font-weight: bold; font-size: 13px;"></div>
+</div>

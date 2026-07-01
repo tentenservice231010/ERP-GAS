@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    body { font-family: sans-serif; padding: 15px; background: #f4f6f9; font-size: 13px; }
+    .section { background: white; padding: 15px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .row { display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-end; }
+    .col { flex: 1; }
+    label { display: block; font-weight: bold; margin-bottom: 4px; font-size: 11px; color: #555; }    
+    input, select { width: 100%; padding: 7px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; height: 32px; }    
+    .item-row { background: #fafafa; padding: 10px; border-radius: 4px; border-left: 4px solid #2196F3; margin-bottom: 8px; }    
+    .btn-add { background: #4CAF50; color: white; border: none; padding: 8px 15px; cursor: pointer; border-radius: 4px; }
+    .btn-fetch { background: #FF9800; color: white; border: none; padding: 8px 15px; cursor: pointer; border-radius: 4px; }
+    /* ✨ 新增這行：刪除按鈕的紅色樣式 */
+    .btn-delete-all { background: #f44336; color: white; border: none; padding: 8px 15px; cursor: pointer; border-radius: 4px; }
+    .btn-remove { background: #f44336; color: white; border: none; border-radius: 4px; cursor: pointer; height: 32px; width: 40px; }
+    .submit { width: 100%; padding: 12px; background: #2196F3; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; margin-top: 10px; }    
+    #msg { text-align: center; margin-top: 10px; font-weight: bold; min-height: 20px; font-size: 14px; transition: opacity 0.3s; }
+    .total-section { background: #e3f2fd; padding: 15px; border-radius: 8px; margin-bottom: 12px; text-align: right; font-size: 18px; font-weight: bold; color: #1565c0; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }    
+    .p-info { height: 32px; display: flex; align-items: center; font-weight: bold; font-size: 14px; }
+    .p-stock { color: #e65100; } 
+    .p-after-stock { color: #2e7d32; } 
+    .p-subtotal { color: #1565c0; } 
+    /* ✨ 新增：月訂貨量的顏色樣式 (設定為紫色區分) */
+    .p-month-vol { color: #8e24aa; } 
+    /* ✨ 新增：左右雙欄版面配置 */
+    .layout-container { display: flex; gap: 15px; align-items: flex-start; }
+    .left-panel { flex: 1.7; width: 50%; }
+    .right-panel { flex: 1.3; width: 50%; background: white; padding: 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); position: sticky; top: 15px; max-height: 90vh; overflow-y: auto; }    
+    .stock-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+    .stock-table th, .stock-table td { border: 1px solid #ddd; padding: 6px 4px; text-align: left; }
+    .stock-table th { background-color: #f1f8e9; color: #33691e; position: sticky; top: 0; }
+    .new-qty { color: #d32f2f; font-weight: bold; } /* 紅字新量 */
+  </style>
+</head>
+<body>
+  <body>
+  <!-- ✨ 新增外層包裝：左右並排容器 -->
+  <div class="layout-container">
+
+    <!-- 👈 左半部：原本的叫貨介面 (把原本的 section 都包進來) -->
+    <div class="left-panel">
+      <div class="section">
+        <h4>🏢 訂貨基本資料</h4>
+        <!-- ... 裡面維持原本的廠商、日期等選擇器 ... -->
+          <div class="row">
+            <div class="col">
+            <label>選擇廠商</label>
+             <select id="vendor" onchange="resetItems()"></select>
+            </div>
+            <div class="col">
+            <label>到貨日期</label>
+            <input type="date" id="arrivalDate">
+            </div>
+            <div class="col" style="flex: 1.2; display: flex; gap: 8px;">
+              <button class="btn-fetch" onclick="fetchPending()">🔍 提取訂貨</button>
+              <button class="btn-delete-all" onclick="deletePending()">🗑️ 刪除訂貨</button>
+            </div>
+          </div>
+      </div>
+      
+      <div class="section">
+        <h4>📦 訂購商品清單</h4>
+        <!-- ... 裡面維持原本的新增商品區域 ... -->
+          <div id="items-container"></div>
+          <button class="btn-add" onclick="addItemRow()">➕ 新增商品</button>
+      </div>
+      
+      <div class="total-section">
+        💰 總金額：$<span id="totalCost">0</span>
+      </div>
+      <button class="submit" onclick="submit()">💾 送出訂貨單</button>
+      <div id="msg"></div>
+    </div>
+
+    <!-- 👉 右半部：新增的庫存面板 -->
+    <div class="right-panel">
+      <h4>📦 目前庫存</h4>
+      <table class="stock-table">
+        <thead>
+          <tr>
+            <th>名稱</th>
+            <th>規格</th>
+            <th>包裝</th>
+            <th id="th-extra">效期/貨號</th>
+            <th>原量</th>
+            <th>新量</th>
+          </tr>
+        </thead>
+        <tbody id="stock-tbody">
+          <tr><td colspan="6" style="text-align: center; color: #888;">請先選擇廠商</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+  let db = {};
+  let costMap = {};
+  let currentStockMap = {}; 
+  let monthlyVolumeMap = {}; // ✨ 新增：接收月訂貨量的變數
+  let currentStockExtraMap = {}; // ✨ 新增變數接效期資料
+  let itemNumberMap = {}; // ✨ 新增變數接貨號資料
+
+  window.onload = () => {
+    //這裡呼叫我們新寫的動態日期函式
+    updateArrivalDate();
+    google.script.run.withSuccessHandler(data => {
+      db = data.tree;
+      costMap = data.costMap; 
+      currentStockMap = data.currentStockMap; 
+      monthlyVolumeMap = data.monthlyVolumeMap; // ✨ 將資料賦值給前端
+      currentStockExtraMap = data.currentStockExtraMap; // ✨ 接取後端資料
+      itemNumberMap = data.itemNumberMap; // ✨ 接取後端貨號資料
+      
+      const vSel = document.getElementById('vendor');
+      vSel.add(new Option("-選擇廠商-", ""));
+      Object.keys(db).sort().forEach(v => vSel.add(new Option(v, v)));
+    }).getPurchaseInitData();
+  };
+
+  // ✨ 動態計算並更新到貨日期的函式 (包含週末的晁陽農場專屬邏輯)
+  function updateArrivalDate() {
+    const vendor = document.getElementById('vendor').value;
+    const baseDate = new Date();
+    const dayOfWeek = baseDate.getDay(); // 取得星期幾 (0:週日, 1:週一... 5:週五, 6:週六)
+    let daysToAdd = 0;
+
+    // 1. 週末特殊規則 (週六或週日)
+    if (dayOfWeek === 6 || dayOfWeek === 0) {
+      
+      if (vendor === "晁陽農場") {
+        // 🎯 晁陽農場週末叫貨：視同週一叫貨，目標為「下週三」到貨
+        // 週六(6) + 4天 = 週三；週日(0) + 3天 = 週三
+        daysToAdd = (dayOfWeek === 6) ? 4 : 3;
+      } else {
+        // 🎯 其他廠商週末叫貨：目標為「下週二」到貨
+        // 週六(6) + 3天 = 週二；週日(0) + 2天 = 週二
+        daysToAdd = (dayOfWeek === 6) ? 3 : 2;
+      }
+      
+    } else {
+      // 2. 平日規則 (週一到週五)
+      if (vendor === "晁陽農場") {
+        if (dayOfWeek === 5) {
+          daysToAdd = 4; // 晁陽農場週五叫貨：+4 天 (下週二到貨)
+        } else {
+          daysToAdd = 2; // 晁陽農場平日叫貨：+2 天
+        }
+      } else {
+        // 其他廠商 (包含尚未選擇廠商時)：平日一律 +1 天 (包含週五叫貨到週六)
+        daysToAdd = 1; 
+      }
+    }
+
+    // 計算目標日期
+    const targetDate = new Date(baseDate);
+    targetDate.setDate(targetDate.getDate() + daysToAdd);
+
+    // 格式化為 YYYY-MM-DD
+    const yyyy = targetDate.getFullYear();
+    const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(targetDate.getDate()).padStart(2, '0');
+
+    // 寫入畫面
+    document.getElementById('arrivalDate').value = `${yyyy}-${mm}-${dd}`;
+  }
+
+  function showMessage(text, isError = true) {
+    const msgDiv = document.getElementById('msg');
+    msgDiv.style.color = isError ? '#d32f2f' : '#388e3c';
+    msgDiv.innerText = text;
+    msgDiv.style.opacity = 1;
+    setTimeout(() => { msgDiv.style.opacity = 0; }, 3000);
+  }
+
+  function calcTotal() {
+    let total = 0;
+    const vendorRaw = document.getElementById('vendor').value;
+    const vendor = vendorRaw ? vendorRaw.toString().trim() : "";
+
+    document.querySelectorAll('.item-row').forEach(row => {
+      const catRaw = row.querySelector('.p-cat').value; // ✨ 新增：抓取類別來協助比對
+      const nameRaw = row.querySelector('.p-name').value;
+      const specRaw = row.querySelector('.p-spec').value;
+      const pkgRaw = row.querySelector('.p-pkg').value; 
+      
+      const cat = catRaw ? catRaw.toString().trim() : "";
+      const name = nameRaw ? nameRaw.toString().trim() : "";
+      const spec = specRaw ? specRaw.toString().trim() : "";
+      const pkg = pkgRaw ? pkgRaw.toString().trim() : "";
+      const qty = parseFloat(row.querySelector('.p-qty').value) || 0;
+      
+      let rowSubtotal = 0;
+      let currentStock = 0; 
+      let monthVol = 0; // ✨ 新增：存放月訂貨量
+      
+      if (name && spec) {
+        // 1. 計算金額
+        const costKey = name + "|" + spec;
+        const cost = costMap[costKey] || 0;
+        rowSubtotal = cost * qty;
+        total += rowSubtotal;
+
+        // 2. 取得目前庫存 與 月訂貨量
+        if (vendor) {
+          const stockKey = vendor + "|" + name + "|" + spec + "|" + pkg;
+          currentStock = currentStockMap[stockKey] || 0;
+          
+          // ✨ 新增：組合 5 條件鑰匙去查詢月訂貨量
+          if (cat) {
+            const volKey = vendor + "|" + cat + "|" + name + "|" + spec + "|" + pkg;
+            monthVol = monthlyVolumeMap[volKey] || 0;
+          }
+        }
+      }
+      
+      row.querySelector('.p-subtotal').innerText = '$' + rowSubtotal.toLocaleString('zh-TW');
+      row.querySelector('.p-stock').innerText = currentStock;
+      row.querySelector('.p-after-stock').innerText = currentStock + qty;
+      row.querySelector('.p-month-vol').innerText = monthVol; // ✨ 寫入月訂貨量
+    });
+    
+    document.getElementById('totalCost').innerText = total.toLocaleString('zh-TW');
+
+    // ====== ✨ 修改：將訂購清單打包，交給渲染函式處理 ======
+    const orderedItems = {};
+    document.querySelectorAll('.item-row').forEach(row => {
+      const n = row.querySelector('.p-name').value;
+      const s = row.querySelector('.p-spec').value;
+      const p = row.querySelector('.p-pkg').value;
+      const e = row.querySelector('.p-expiry').value; // 抓取左邊輸入的效期
+      const q = parseFloat(row.querySelector('.p-qty').value) || 0;
+      
+      if (vendor && n && s) {
+        const key = vendor + "|" + n + "|" + s + "|" + p;
+        // 如果是第一次掃到這個商品，先建立它的檔案
+        if (!orderedItems[key]) orderedItems[key] = { qty: 0, extra: e };        
+        orderedItems[key].qty += q;
+        // 如果有多筆相同商品，優先保留有填寫效期的那筆
+        if (e) orderedItems[key].extra = e; 
+      }
+    });
+
+    // 呼叫右側面板渲染，並把算好的訂購清單傳進去！
+    renderStockPanel(orderedItems);
+  }
+
+  function addItemRow(preData = null) {
+    const vendor = document.getElementById('vendor').value;
+    if (!vendor) return showMessage("⚠️ 請先選擇廠商"); 
+    
+    const id = 'row-' + Date.now() + Math.random();
+    const div = document.createElement('div');
+    div.className = 'item-row';
+    div.id = id;
+
+    // 🧩 1. 先寫下「完全相同」的上半部 (第一排)
+    let rowHTML = `
+      <div style="display: flex; gap: 10px; margin-bottom: 10px; align-items: end;">
+        <div style="flex: 0 0 100px;"><label>類別</label><select class="p-cat" onchange="updateName('${id}')"></select></div>
+        <div style="flex: 1;"><label>名稱</label><select class="p-name" onchange="updateSpec('${id}')" onmouseover="this.title=this.value"></select></div>
+        <div style="flex: 0 0 80px;"><label>規格</label><select class="p-spec" onchange="updatePkg('${id}')"></select></div>
+        <div style="flex: 0 0 80px;"><label>包裝</label><select class="p-pkg" onchange="calcTotal()"></select></div>
+      </div>
+    `;
+
+    // 🧩 2. 根據廠商判斷，接上「不一樣」的中間核心欄位
+    if (vendor === "晁陽農場" || vendor === "淨旦") {
+      // 📦 版型 A 中間：包含實體效期框，並開啟自動換行容器
+      rowHTML += `
+        <div style="display: flex; gap: 10px; align-items: end; flex-wrap: wrap;">
+          <div style="flex: 0 0 115px;"><label>效期</label><input type="date" class="p-expiry" style="padding: 5px;"></div>
+          <div style="flex: 0 0 60px;"><label>數量</label><input type="number" class="p-qty" value="1" oninput="calcTotal()" min="0"></div>
+          <div style="flex: 0 0 50px;"><label>現庫</label><div class="p-stock p-info">0</div></div>
+          <div style="flex: 0 0 50px;"><label>總計</label><div class="p-after-stock p-info">0</div></div>
+          <div style="flex: 0 0 50px;"><label>月訂</label><div class="p-month-vol p-info">0</div></div>
+      `;
+    } else {
+      // 📦 版型 B 中間：包含隱藏效期框，一般的容器 (欄位較寬)
+      rowHTML += `
+        <div style="display: flex; gap: 10px; align-items: end;">
+          <input type="hidden" class="p-expiry" value="">
+          <div style="flex: 0 0 80px;"><label>數量</label><input type="number" class="p-qty" value="1" oninput="calcTotal()" min="0"></div>
+          <div style="flex: 0 0 60px;"><label>現庫</label><div class="p-stock p-info">0</div></div>
+          <div style="flex: 0 0 60px;"><label>總計</label><div class="p-after-stock p-info">0</div></div>
+          <div style="flex: 0 0 60px;"><label>月訂</label><div class="p-month-vol p-info">0</div></div>
+      `;
+    }
+
+    // 🧩 3. 最後，接上「完全相同」的尾巴 (小計、按鈕與關閉標籤)
+    rowHTML += `
+          <div style="flex: 1; min-width: 80px;"><label>小計</label><div class="p-subtotal p-info">$0</div></div>
+          <button class="btn-remove" onclick="document.getElementById('${id}').remove(); calcTotal();">✕</button>
+        </div>
+    `;
+
+    // 🧩 4. 將這塊終極完美的拼圖寫入網頁中
+    div.innerHTML = rowHTML;
+    document.getElementById('items-container').appendChild(div);
+
+    const catSel = div.querySelector('.p-cat');
+    catSel.add(new Option("-類別-", ""));
+    Object.keys(db[vendor]).sort().forEach(c => catSel.add(new Option(c, c)));
+
+    if (preData) {
+      catSel.value = preData.cat; updateName(id);
+      div.querySelector('.p-name').value = preData.name; updateSpec(id);
+      div.querySelector('.p-spec').value = preData.spec; updatePkg(id);
+      div.querySelector('.p-pkg').value = preData.pkg;
+      div.querySelector('.p-qty').value = preData.qty;
+    }
+    
+    calcTotal(); 
+  }
+
+  function updateName(id) {
+    const row = document.getElementById(id);
+    const v = document.getElementById('vendor').value;
+    const c = row.querySelector('.p-cat').value;
+    const nSel = row.querySelector('.p-name');
+    nSel.innerHTML = '<option value="">-名稱-</option>';
+    if(c) Object.keys(db[v][c]).sort().forEach(n => nSel.add(new Option(n, n)));
+    calcTotal(); 
+  }
+
+  function updateSpec(id) {
+    const row = document.getElementById(id);
+    const v = document.getElementById('vendor').value;
+    const c = row.querySelector('.p-cat').value;
+    const n = row.querySelector('.p-name').value;
+    const sSel = row.querySelector('.p-spec');
+    sSel.innerHTML = '<option value="">-規格-</option>';
+    if(n) Object.keys(db[v][c][n]).sort().forEach(s => sSel.add(new Option(s, s)));
+    calcTotal(); 
+  }
+
+  function updatePkg(id) {
+    const row = document.getElementById(id);
+    const v = document.getElementById('vendor').value;
+    const c = row.querySelector('.p-cat').value;
+    const n = row.querySelector('.p-name').value;
+    const s = row.querySelector('.p-spec').value;
+    const pSel = row.querySelector('.p-pkg');
+    pSel.innerHTML = '<option value="">-包裝-</option>';
+    if(s) db[v][c][n][s].forEach(p => pSel.add(new Option(p, p)));
+    calcTotal(); 
+  }
+
+  function fetchPending() {
+    const v = document.getElementById('vendor').value;
+    if(!v) return showMessage("⚠️ 請選擇廠商");     
+    showMessage("🔍 正在尋找資料...", false);
+
+    google.script.run.withSuccessHandler(items => {
+      if(items.length === 0) return showMessage("⚠️ 找不到待補貨資料");       
+      document.getElementById('msg').innerText = ''; 
+      items.forEach(item => addItemRow(item));
+      calcTotal(); 
+    }).fetchPendingOrders(v);
+  }
+
+  // ✨ 新增：刪除待補貨資料的函式
+  function deletePending() {
+    const v = document.getElementById('vendor').value;
+    if (!v) return showMessage("⚠️ 請先選擇廠商，才能刪除資料");
+    // 🛑 防呆機制：跳出確認視窗，要求使用者確認
+    const confirmDelete = confirm(`⚠️ 警告！\n\n您確定要從資料庫中「永久刪除」【${v}】的所有待補貨資料嗎？\n(此動作執行後無法復原)`);
+    
+    if (!confirmDelete) {
+      return; // 如果按下取消，就直接離開，什麼都不做
+    }
+
+    showMessage("🗑️ 正在從資料庫刪除資料中，請稍候...", false);
+
+    google.script.run.withSuccessHandler(res => {
+      if (res.success) {
+        showMessage(res.message, false);
+        resetItems(); // 刪除成功後，順便清空左邊目前的輸入畫面
+      } else {
+        showMessage("⚠️ " + res.message, true);
+      }
+    }).withFailureHandler(err => {
+      showMessage("❌ 發生錯誤：" + err.message, true);
+    }).deletePendingOrders(v);
+  }
+
+  function resetItems() { 
+    document.getElementById('items-container').innerHTML = ''; 
+    updateArrivalDate(); 
+    renderStockPanel(); // ✨ 呼叫右側面板渲染
+    calcTotal(); 
+  }
+
+  // ✨ 渲染右邊庫存面板的函式 (支援動態新增無庫存商品與排序)
+  // 加上預設參數 orderedItems = {}，讓剛切換廠商時也能正常運作
+  function renderStockPanel(orderedItems = {}) {
+    const vendor = document.getElementById('vendor').value;
+    const tbody = document.getElementById('stock-tbody');
+    const thExtra = document.getElementById('th-extra');
+    
+    if (!vendor) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #888;">請先選擇廠商</td></tr>';
+      return;
+    }
+
+    thExtra.innerText = (vendor === "晁陽農場" || vendor === "淨旦") ? "效期" : "貨號";
+    tbody.innerHTML = '';
+
+    // 使用物件 (Map) 來過濾重複的商品
+    let stockItemsMap = {};
+
+    // 1. 收集原本就有庫存 (大於 0) 的商品
+    Object.keys(currentStockMap).forEach(key => {
+      const parts = key.split('|');
+      if (parts[0] === vendor) {
+        const qty = currentStockMap[key];
+        if (qty > 0) {
+          stockItemsMap[key] = {
+            key: key,
+            name: parts[1],
+            spec: parts[2],
+            pkg: parts[3],
+            extra: currentStockExtraMap[key] || "",
+            originalQty: qty,
+            orderedQty: 0 // 稍後再把訂購量補上
+          };
+        }
+      }
+    });
+
+    // 2. 收集這次新增訂購的商品 (自動補齊原本庫存為 0 的品項)
+    Object.keys(orderedItems).forEach(key => {
+      const orderInfo = orderedItems[key];
+      if (orderInfo.qty > 0) {
+        const parts = key.split('|');
+        if (parts[0] === vendor) {
+          // 如果庫存表本來沒有這個商品，就無中生有建立它！
+          if (!stockItemsMap[key]) {
+            stockItemsMap[key] = {
+              key: key,
+              name: parts[1],
+              spec: parts[2],
+              pkg: parts[3],
+              // 效期優先抓取剛剛左邊輸入的，如果沒有才去資料庫找貨號
+              extra: orderInfo.extra || currentStockExtraMap[key] || itemNumberMap[parts[1] + "|" + parts[2]] || "",
+              originalQty: currentStockMap[key] || 0,
+              orderedQty: orderInfo.qty
+            };
+          } else {
+            // 如果原本就有，只需更新它的訂購量
+            stockItemsMap[key].orderedQty = orderInfo.qty;
+            // 如果本來沒效期但這次有填，順便補上
+            if (!stockItemsMap[key].extra && orderInfo.extra) {
+              stockItemsMap[key].extra = orderInfo.extra;
+            }
+          }
+        }
+      }
+    });
+
+    // 將整理好的物件轉換為陣列，準備排序
+    let stockItems = Object.values(stockItemsMap);
+
+    if (stockItems.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #888;">目前無庫存紀錄與新增商品</td></tr>';
+      return;
+    }
+
+    // 3. 執行雙重降冪排序
+    stockItems.sort((a, b) => {
+      let nameCompare = b.name.localeCompare(a.name, 'zh-TW');
+      if (nameCompare !== 0) return nameCompare;
+      return b.extra.localeCompare(a.extra, 'zh-TW', { numeric: true });
+    });
+
+    // 4. 將排序好的陣列，依序畫到右邊表格中
+    stockItems.forEach(item => {
+      const tr = document.createElement('tr');
+      // 計算新量：如果訂購量大於 0，顯示加總，否則留空
+      const newQtyDisplay = item.orderedQty > 0 ? (item.originalQty + item.orderedQty) : "";
+      
+      tr.innerHTML = `
+        <td>${item.name}</td>
+        <td>${item.spec}</td>
+        <td>${item.pkg}</td>
+        <td>${item.extra}</td>
+        <td>${item.originalQty}</td>
+        <td class="new-qty">${newQtyDisplay}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function submit() {
+    const items = [];
+    document.querySelectorAll('.item-row').forEach(row => {
+      items.push({
+        cat: row.querySelector('.p-cat').value,
+        name: row.querySelector('.p-name').value,
+        spec: row.querySelector('.p-spec').value,
+        pkg: row.querySelector('.p-pkg').value,
+        expiry: row.querySelector('.p-expiry').value,
+        qty: row.querySelector('.p-qty').value
+      });
+    });
+
+    const payload = {
+      vendor: document.getElementById('vendor').value,
+      arrival: document.getElementById('arrivalDate').value,
+      items: items
+    };
+
+    showMessage("💾 正在處理送出並產生 JPG 圖片，這需要幾秒鐘，請稍候...", false);
+    google.script.run.withSuccessHandler(res => {
+      showMessage(res.message, false);
+      
+      if (res.downloadUrl) {
+        const a = document.createElement('a');
+        a.href = res.downloadUrl;
+        a.target = '_blank'; 
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+
+      setTimeout(() => {
+        google.script.host.close();
+      }, 2500);
+
+    }).withFailureHandler(err => {
+      showMessage("❌ 發生錯誤：" + err.message, true);
+    }).submitPurchaseData(payload);
+  }
+</script>
+</body>
+</html>

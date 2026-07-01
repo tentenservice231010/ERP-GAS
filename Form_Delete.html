@@ -1,0 +1,60 @@
+<!-- ================= 刪除訂單表單 ================= -->
+
+    <div id="delete-form" class="section" style="display: none;">
+      <div class="back-btn" onclick="navToMenu()">🔙 返回主選單</div>
+      <h4>🗑️ 刪除歷史訂單</h4>
+      
+      <!-- 頂部操作區：全選與搜尋框 -->
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+        <div>
+          <span class="select-all" onclick="toggleDeleteAll(true)">全選</span> | 
+          <span class="select-all" onclick="toggleDeleteAll(false)">取消全選</span>
+        </div>
+        <!-- ✨ 新增搜尋框 -->
+        <input type="text" id="deleteSearch" placeholder="🔍 搜尋訂單關鍵字..." onkeyup="filterDeleteOrders()" style="width: 55%; height: 28px; padding: 4px; border: 1px solid #ccc; border-radius: 4px;">
+      </div>
+      
+      <!-- 訂單清單區：高度縮小至 200px -->
+      <div class="checkbox-container" id="deleteOrderList" style="max-height: 200px; overflow-y: auto;">
+        <!-- JS 動態產生選項 -->
+      </div>
+      
+      <!-- ✨ 新增退貨申請區塊 -->
+      <div style="margin-top: 15px; padding: 12px; border: 2px dashed #ff9800; border-radius: 6px; background: #fffde7;">
+        <label style="font-size: 14px; color: #d32f2f; font-weight: bold; margin-bottom: 8px;">
+          <input type="checkbox" id="chkReturn" onchange="toggleReturnSection()" style="width:16px; height:16px; margin-right:5px;"> 📦 退貨申請
+        </label>
+        
+        <!-- 退貨詳細資料填寫區 -->
+        <div id="returnSection" style="display: none; margin-top: 10px;">
+          <div class="row">
+            <div class="col">
+              <label>寄送平台</label>
+              <select id="returnPlatform" onchange="updateReturnMethod()">
+                <option value="">-選擇平台-</option>
+              </select>
+            </div>
+            <div class="col">
+              <label>寄送方式</label>
+              <select id="returnMethod" onchange="updateReturnFee()">
+                <option value="">-選擇方式-</option>
+              </select>
+            </div>
+            <div class="col" style="flex: 0.6; text-align: right;">
+              <label style="justify-content: flex-end;">運費</label>
+              <div id="returnFeeDisplay" style="color: #1976D2; font-weight: bold; padding-top: 8px; font-size: 14px;">NT$0</div>
+              <input type="hidden" id="returnFeeVal" value="0">
+            </div>
+          </div>
+          <div class="row" style="margin-top: 10px;">
+            <div class="col">
+              <label>退貨完成日期</label>
+              <input type="date" id="returnDate">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button class="submit" id="btnDelete" onclick="submitDelete()" style="background: #f44336;">永久刪除並執行</button>
+      <div id="deleteMsg" style="text-align: center; margin-top: 10px; font-weight: bold;"></div>
+    </div>

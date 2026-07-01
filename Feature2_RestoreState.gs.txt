@@ -1,0 +1,70 @@
+// ==========================================
+// 恢復原始狀態 (自動分頁與欄位適應版)
+// ==========================================
+
+function hideRowsWithDataInAD_SuperFast() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ssId = ss.getId();
+  const sheet = ss.getActiveSheet(); 
+  const sheetName = sheet.getName();
+  const sheetId = sheet.getSheetId();
+  let startRow, checkColIdx, dateColIdx = -1;
+
+  if (sheetName === '訂單登錄') {
+    startRow = 11;
+    checkColIdx = 29; // AD 欄
+  } else if (sheetName === '進銷存貨') {
+    startRow = 5;
+    checkColIdx = 12; // M 欄
+    dateColIdx = 6;  // G 欄
+  } else {
+    ss.toast(`⚠️ '${sheetName}' 不支援此功能。`);
+    return;
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < startRow) return;
+  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, 30).getValues();
+  const now = new Date();
+  const fourWeeksAgo = new Date(now.getTime() - (28 * 24 * 60 * 60 * 1000));
+  
+  let requests = [];
+  requests.push({
+    updateDimensionProperties: {
+      range: { sheetId: sheetId, dimension: "ROWS", startIndex: startRow - 1, endIndex: lastRow },
+      properties: { hiddenByUser: false },
+      fields: "hiddenByUser"
+    }
+  });
+
+  let hideCount = 0;
+  for (let i = 0; i < data.length; i++) {
+    let isCompleted = data[i][checkColIdx] !== ""; 
+    let shouldHide = false;
+
+    if (isCompleted) {
+      if (sheetName === '進銷存貨') {
+        const rowDate = new Date(data[i][dateColIdx]);
+        if (isNaN(rowDate.getTime()) || rowDate < fourWeeksAgo) shouldHide = true;
+      } else {
+        if (data[i][0] !== "" || data[i][1] !== "") shouldHide = true;
+      }
+    }
+
+    if (shouldHide) {
+      hideCount++;
+      requests.push({
+        updateDimensionProperties: {
+          range: { sheetId: sheetId, dimension: "ROWS", startIndex: (startRow - 1) + i, endIndex: startRow + i },
+          properties: { hiddenByUser: true },
+          fields: "hiddenByUser"
+        }
+      });
+    }
+  }
+
+  if (requests.length > 1) {
+    Sheets.Spreadsheets.batchUpdate({ requests: requests }, ssId);
+    ss.toast(`⚡ ${sheetName} 處理完成，已隱藏 ${hideCount} 筆已結案資料。`);
+  }
+}

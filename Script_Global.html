@@ -1,0 +1,172 @@
+<script>
+  let db = {}; // 全域共用資料庫
+  let currentMode = 'ADD'; 
+  let isDbLoading = false; // ✨ 標記資料庫是否正在載入中
+
+  // 🚀 1. 系統一開啟，就在背景偷跑載入資料庫
+  window.onload = () => {
+    preloadDatabase(); 
+  };
+
+  function preloadDatabase(callback) {
+    // 如果已經有資料，直接結束
+    if (Object.keys(db).length > 0) {
+      if (callback) callback();
+      return;
+    }
+    // 如果已經在載入中，不要重複呼叫後端
+    if (isDbLoading) return; 
+    
+    isDbLoading = true;
+    console.log("開始背景載入資料庫...");
+    google.script.run.withSuccessHandler(data => {
+      db = data; 
+      isDbLoading = false;
+      console.log("資料庫載入完成！");
+      
+      // 若使用者已經進入表單，立刻幫他把下拉選單填滿
+      populateDropdowns(); 
+      
+      if (callback) callback();
+    }).getOrderInitData();
+  }
+
+  // ✨ 共用函數：負責把資料庫內容填入畫面的下拉選單
+  function populateDropdowns() {
+    // 填入平台選單
+    const pSel = document.getElementById('platform');
+    if (pSel && pSel.options.length <= 1 && db.shippingTree) {
+      pSel.innerHTML = '<option value="">-選擇平台-</option>';
+      Object.keys(db.shippingTree).forEach(p => pSel.add(new Option(p,p)));
+    }
+    
+    // 填入賣場優惠
+    const storeSel = document.getElementById('storeVal');
+    if (storeSel && storeSel.options.length <= 1 && db.storeDiscounts) {
+      storeSel.innerHTML = '<option value="">無</option>';
+      [...new Set(db.storeDiscounts)].forEach(d => storeSel.add(new Option(d, d)));
+    }
+
+    // 填入退貨平台 (刪除介面用)
+    const retSel = document.getElementById('returnPlatform');
+    if (retSel && retSel.options.length <= 1 && db.shippingTree) {
+      retSel.innerHTML = '<option value="">-選擇平台-</option>';
+      Object.keys(db.shippingTree).forEach(p => retSel.add(new Option(p,p)));
+    }
+    
+    // 解除「新增品項」按鈕的封印
+    const addBtn = document.querySelector('.btn-add');
+    if (addBtn) {
+      addBtn.disabled = false;
+      addBtn.innerText = '➕ 新增品項';
+    }
+  }
+
+  // 導覽：返回主選單
+  function navToMenu() {
+    google.script.host.setWidth(380);  
+    google.script.host.setHeight(460); 
+    document.getElementById('landingMenu').style.display = 'block';
+    document.getElementById('order-closing-form').style.display = 'none';
+    document.getElementById('main-form').style.display = 'none';
+    document.getElementById('delete-form').style.display = 'none';
+    
+    const modifyForm = document.getElementById('modify-form');
+    if(modifyForm) modifyForm.style.display = 'none'; 
+    
+    // 隱藏傳統的 loading 畫面
+    document.getElementById('loading').style.display = 'none';
+    
+    if (typeof currentMode !== 'undefined') currentMode = 'ADD'; 
+
+    const inputs = document.querySelectorAll('#main-form input, #main-form select');
+    inputs.forEach(el => {
+      el.disabled = false;           
+      el.style.backgroundColor = ""; 
+    });
+    
+    const modifyMsg = document.getElementById('modifyMsg');
+    if (modifyMsg) modifyMsg.innerText = '';
+  }
+
+  // 導覽：前往新增訂單 (🚀 瞬間開啟版)
+  function navToAdd() {
+    google.script.host.setWidth(1000); 
+    google.script.host.setHeight(800); 
+    document.getElementById('landingMenu').style.display = 'none';
+    
+    // 1. 瞬間顯示表單，不讓使用者等！
+    document.getElementById('main-form').style.display = 'block';
+    if (typeof resetForm === 'function') resetForm(); 
+
+    // 2. 檢查資料庫狀況
+    if (Object.keys(db).length === 0) {
+      // 若資料還沒回來，先鎖定需要依賴資料庫的按鈕，避免報錯
+      const addBtn = document.querySelector('.btn-add');
+      if (addBtn) {
+        addBtn.disabled = true;
+        addBtn.innerText = '⏳ 資料載入中，請先填寫基本資料...';
+      }
+      preloadDatabase(); // 確保背景有在跑
+    } else {
+      // 資料已經備妥，直接填入選單
+      populateDropdowns();
+    }
+  }
+
+  // 導覽：前往修改訂單 (🚀 瞬間開啟版)
+  function navToModify() {
+    google.script.host.setWidth(500);
+    google.script.host.setHeight(500);
+    document.getElementById('landingMenu').style.display = 'none';
+    document.getElementById('modifyMsg').innerText = '';
+    
+    // 1. 瞬間開啟畫面，將下拉選單設為載入中
+    document.getElementById('modify-form').style.display = 'block';
+    const sel = document.getElementById('modifyOrderSel');
+    sel.innerHTML = '<option value="">⏳ 歷史訂單讀取中...</option>';
+    sel.disabled = true;
+
+    // 2. 確保背景資料庫有在載入
+    preloadDatabase();
+
+    // 3. 去後台抓取可修改的訂單清單
+    google.script.run.withSuccessHandler(orders => {
+      sel.innerHTML = '<option value="">-- 請選擇訂單編號 --</option>';
+      orders.forEach(o => sel.add(new Option(o, o)));
+      sel.disabled = false; // 讀取完畢，開放選擇
+    }).getDeletableOrders();
+  }
+
+  // 導覽：前往刪除訂單 (🚀 瞬間開啟版)
+  function navToDelete() {
+    google.script.host.setWidth(500); 
+    google.script.host.setHeight(700); 
+    document.getElementById('landingMenu').style.display = 'none';
+    document.getElementById('deleteMsg').innerText = ''; 
+    document.getElementById('deleteSearch').value = ''; 
+    
+    // 1. 瞬間開啟畫面
+    document.getElementById('delete-form').style.display = 'block';
+    const listDiv = document.getElementById('deleteOrderList');
+    listDiv.innerHTML = '<div style="text-align:center; color:#666; margin-top:20px;">⏳ 訂單資料讀取中...</div>';
+
+    // 2. 確保背景資料庫有在載入 (退貨功能會用到)
+    preloadDatabase();
+
+    // 3. 去後台抓取清單
+    google.script.run.withSuccessHandler(orders => {
+      listDiv.innerHTML = '';
+      if (orders.length > 0) {
+        orders.forEach(order => {
+          const div = document.createElement('div');
+          div.className = 'checkbox-item';
+          div.innerHTML = `<input type="checkbox" name="delOrderNo" value="${order}"> <span style="font-weight:bold; color:#1976D2;">${order}</span>`;
+          listDiv.appendChild(div);
+        });
+      } else {
+        listDiv.innerHTML = '<div style="color: #999; text-align:center;">目前無訂單資料可刪除</div>';
+      }
+    }).getDeletableOrders();
+  }
+</script>

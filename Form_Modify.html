@@ -1,0 +1,16 @@
+<!-- ================= 修改訂單表單 ================= -->
+
+<div id="modify-form" style="display:none; max-width: 500px; margin: 0 auto;">
+  <div class="back-btn" onclick="navToMenu()">🔙 返回主選單</div>
+
+  <div class="section">
+    <h4 style="color: #FF9800; border-bottom-color: #FFE0B2;">✏️ 選擇欲修改的訂單</h4>
+
+    <select id="modifyOrderSel" style="width:100%; padding:10px; margin-bottom:20px; font-size:16px; border: 1px solid #FFb74D; border-radius: 4px; box-sizing: border-box; height: 45px; line-height: 1.2;">
+      <option value="">-- 請選擇訂單編號 --</option>
+    </select>
+    
+    <button class="submit" style="background:#FF9800;" onclick="loadOrderToModify()">載入訂單內容</button>
+  </div>
+  <div id="modifyMsg" style="text-align:center; margin-top:10px; font-weight: bold;"></div>
+</div>

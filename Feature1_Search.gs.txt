@@ -1,0 +1,138 @@
+// ==========================================
+// 條件篩選顯示列
+// ==========================================
+
+function showSearchDialog() {
+  const sheetName = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet().getName();  
+  // 使用 Template 模式
+  const template = HtmlService.createTemplateFromFile('SearchDialog');
+  template.sheetName = sheetName; // 傳遞變數給 HTML
+
+  const htmlOutput = template.evaluate()
+    .setWidth(500)
+    .setHeight(850) // 增加高度以容納較多欄位
+    .setSandboxMode(HtmlService.SandboxMode.IFRAME);
+    
+  SpreadsheetApp.getUi().showModalDialog(htmlOutput, '🔍 條件搜尋：' + sheetName);
+}
+
+function processSearch(formObject) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ssId = ss.getId();
+  const sheet = ss.getActiveSheet();
+  const sheetName = sheet.getName();
+  const sheetId = sheet.getSheetId();    
+  let startRow, colMap, maxCol;
+
+  if (sheetName === '訂單登錄') {
+    startRow = 11;
+    colMap = { orderId: 2, buyerId: 4, date: 6 }; 
+    maxCol = 30; 
+  } else if (sheetName === '進銷存貨') {
+    startRow = 5;
+    colMap = { vendor: 1, category: 2, pName: 3, spec: 4, pack: 5, expDate: 6, arrDate: 7, shipNo: 9, payDate: 13 };
+    maxCol = 13; 
+  } else {
+    return `⚠️ '${sheetName}' 分頁目前不支援篩選。`;
+  }
+
+  // 日期解析輔助
+  const parseD = (s, isEnd) => {
+    if (!s) return null;
+    let d = new Date(s);
+    d.setHours(isEnd ? 23 : 0, isEnd ? 59 : 0, isEnd ? 59 : 0, isEnd ? 999 : 0);
+    return d;
+  };
+
+  const filters = {
+    orderDate: { s: parseD(formObject.startDate, false), e: parseD(formObject.endDate || formObject.startDate, true) },
+    arrDate: { s: parseD(formObject.arrDateStart, false), e: parseD(formObject.arrDateEnd || formObject.arrDateStart, true) },
+    payDate: { s: parseD(formObject.payDateStart, false), e: parseD(formObject.payDateEnd || formObject.payDateStart, true) }
+  };
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < startRow) return '無資料可篩選';
+  const dataValues = sheet.getRange(startRow, 1, lastRow - startRow + 1, maxCol).getValues();
+  let requests = [];
+  let showCount = 0;
+
+  // 1. 先顯示所有列
+  requests.push({
+    updateDimensionProperties: {
+      range: { sheetId: sheetId, dimension: "ROWS", startIndex: startRow - 1, endIndex: lastRow },
+      properties: { hiddenByUser: false },
+      fields: "hiddenByUser"
+    }
+  });
+
+  // 2. 判斷隱藏邏輯
+  for (let i = 0; i < dataValues.length; i++) {
+    const rowData = dataValues[i];
+    let matchAll = true;
+
+    for (let key in colMap) {
+      const colIdx = colMap[key] - 1; 
+      const cellVal = rowData[colIdx];
+      const userInput = formObject[key] ? String(formObject[key]).trim() : "";
+
+      if (key === 'date' || key === 'arrDate' || key === 'payDate') {
+        const range = (key === 'date') ? filters.orderDate : (key === 'arrDate' ? filters.arrDate : filters.payDate);
+        if (range.s) {
+          if (!(cellVal instanceof Date) || cellVal < range.s || cellVal > range.e) matchAll = false;
+        }
+      } else {
+        if (userInput !== "" && !String(cellVal).toLowerCase().includes(userInput.toLowerCase())) {
+          matchAll = false;
+        }
+      }
+      if (!matchAll) break;
+    }
+
+    if (!matchAll) {
+      requests.push({
+        updateDimensionProperties: {
+          range: { sheetId: sheetId, dimension: "ROWS", startIndex: (startRow - 1) + i, endIndex: startRow + i },
+          properties: { hiddenByUser: true },
+          fields: "hiddenByUser"
+        }
+      });
+    } else {
+      showCount++;
+    }
+  }
+
+  if (requests.length > 0) {
+    Sheets.Spreadsheets.batchUpdate({ requests: requests }, ssId);
+  }
+  return `✅ 篩選完成！已顯示符合條件的 ${showCount} 筆資料。`;
+}
+
+// 取得進銷存貨的聯動選單資料
+function getDropdownData() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('進銷存貨');
+  if (!sheet) return {};  
+  const startRow = 5; 
+  const lastRow = sheet.getLastRow();
+  if (lastRow < startRow) return {};
+  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, 5).getValues();
+  let tree = {};
+
+  data.forEach(row => {
+    const vendor = row[0].toString().trim();
+    const cat = row[1].toString().trim();
+    const name = row[2].toString().trim();
+    const spec = row[3].toString().trim();
+    const pack = row[4].toString().trim();
+
+    if (!vendor) return;
+    if (!tree[vendor]) tree[vendor] = {};
+    if (!tree[vendor][cat]) tree[vendor][cat] = {};
+    if (!tree[vendor][cat][name]) tree[vendor][cat][name] = {};
+    if (!tree[vendor][cat][name][spec]) tree[vendor][cat][name][spec] = [];
+    
+    if (pack && !tree[vendor][cat][name][spec].includes(pack)) {
+      tree[vendor][cat][name][spec].push(pack);
+    }
+  });
+  return tree;
+}

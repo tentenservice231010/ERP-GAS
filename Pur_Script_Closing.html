@@ -1,0 +1,118 @@
+<script>
+  let allClosingData = [];
+  let shipNoAmtMap = {}; 
+
+  // 初始化載入資料
+  function initClosingForm() {
+    document.getElementById('newClosingDate').value = new Date().toISOString().split('T')[0];
+    document.getElementById('closingMsg').style.color = "blue";
+    document.getElementById('closingMsg').innerText = "⏳ 正在讀取進銷存貨資料...";
+    
+    google.script.run.withSuccessHandler(res => {
+      allClosingData = res.rawData;
+      document.getElementById('closingMsg').innerText = "";
+      
+      // 填入專屬廠商選單 (確保只有有欠款的廠商會出現)
+      const vSel = document.getElementById('ocVendorSel');
+      vSel.innerHTML = '<option value="">--請選擇--</option>';
+      res.vendors.forEach(v => vSel.add(new Option(v, v)));
+      
+      document.getElementById('closingList').innerHTML = '<div style="color:#999; font-size:12px; text-align:center;">請選擇廠商與進貨日期</div>';
+    }).getPurchaseClosingData();
+  }
+
+  // 刷新清單
+  function refreshClosingList() {
+    const listDiv = document.getElementById('closingList');
+    listDiv.innerHTML = '';
+    shipNoAmtMap = {}; 
+
+    const vendor = document.getElementById('ocVendorSel').value;
+    const limitDateStr = document.getElementById('ocDateLimit').value;
+    
+    if (!vendor || !limitDateStr) {
+      listDiv.innerHTML = '<div style="color: #999; font-size: 12px; text-align:center;">請先選擇廠商與進貨日期...</div>';
+      updateClosingSum();
+      return;
+    }
+    
+    const limitTs = new Date(limitDateStr).setHours(23, 59, 59, 999);
+
+    allClosingData.forEach(item => {
+      if (item.vendor === vendor && item.purDateTs <= limitTs) {
+        if (!shipNoAmtMap[item.shipNo]) shipNoAmtMap[item.shipNo] = { orig: 0, new: 0 };
+        shipNoAmtMap[item.shipNo].orig += item.origAmt;
+        shipNoAmtMap[item.shipNo].new += item.newAmt;
+      }
+    });
+
+    const sortedShipNos = Object.keys(shipNoAmtMap).sort();
+    if (sortedShipNos.length > 0) {
+      sortedShipNos.forEach(s => {
+        const newStr = Math.round(shipNoAmtMap[s].new).toLocaleString();
+        const html = `
+          <div style="display: flex; align-items: center; margin-bottom: 8px; font-size: 14px;">
+            <input type="checkbox" name="shipNo" value="${s}" onchange="updateClosingSum()" style="margin-right: 10px; width: 16px; height: 16px;">
+            <span>${s}</span>
+            <span style="margin-left: auto; font-size: 12px; color: #d32f2f; background: #ffebee; padding: 2px 6px; border-radius: 4px; font-weight:bold;">NT$ ${newStr}</span>
+          </div>
+        `;
+        listDiv.innerHTML += html;
+      });
+    } else {
+      listDiv.innerHTML = '<div style="color: #999; font-size: 12px; text-align:center;">該區間內無待結帳資料</div>';
+    }
+    updateClosingSum();
+  }
+
+  function toggleAllClosing(checked) {
+    document.querySelectorAll('input[name="shipNo"]').forEach(cb => cb.checked = checked);
+    updateClosingSum();
+  }
+
+  function updateClosingSum() {
+    const checkboxes = document.querySelectorAll('input[name="shipNo"]:checked');
+    let sumOrig = 0, sumNew = 0;
+    checkboxes.forEach(cb => {
+      if (shipNoAmtMap[cb.value]) {
+        sumOrig += shipNoAmtMap[cb.value].orig;
+        sumNew += shipNoAmtMap[cb.value].new;
+      }
+    });
+    document.getElementById('ocTotalOrig').innerText = "NT$ " + Math.round(sumOrig).toLocaleString();
+    document.getElementById('ocTotalNew').innerText =  "NT$ " + Math.round(sumNew).toLocaleString();
+  }
+
+  function submitPurchaseClosing() {
+    const selected = Array.from(document.querySelectorAll('input[name="shipNo"]:checked')).map(cb => cb.value);
+    const date = document.getElementById('newClosingDate').value;
+    const btn = document.getElementById('btnSubmitClosing');
+    const msg = document.getElementById('closingMsg');
+
+    if (selected.length === 0 || !date) return alert("請勾選進貨單並填寫結帳日！");
+
+    btn.disabled = true;
+    msg.style.color = "blue";
+    msg.innerText = "⏳ 寫入資料中...";
+
+    google.script.run.withSuccessHandler(res => {
+      msg.style.color = "green";
+      msg.innerText = res + " 準備隱藏...";
+      
+      // 更新完畢後，執行隱藏並返回主選單
+      if (typeof hideRowsWithDataInAD === 'function') {
+        google.script.run.withSuccessHandler(() => {
+          navToMenu();
+          btn.disabled = false;
+        }).hideRowsWithDataInAD('進銷存貨');
+      } else {
+        setTimeout(() => google.script.host.close(), 1500);
+      }
+      
+    }).withFailureHandler(err => {
+      msg.style.color = "red";
+      msg.innerText = "❌ 錯誤: " + err.message;
+      btn.disabled = false;
+    }).processPurchaseClosingUpdate(selected, date);
+  }
+</script>

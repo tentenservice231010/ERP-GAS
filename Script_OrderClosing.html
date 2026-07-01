@@ -1,0 +1,122 @@
+<script>
+  // 導航：安全切換至訂單結帳畫面
+  function navToOrderClosing() {
+    const closingForm = document.getElementById('order-closing-form');
+    const landingMenu = document.getElementById('landingMenu');
+    google.script.host.setWidth(550);
+    google.script.host.setHeight(750); // 稍微加高以容納資訊框
+    
+    landingMenu.style.display = 'none';
+    const typicalForms = ['main-form', 'delete-form', 'modify-form'];
+    typicalForms.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
+    
+    closingForm.style.display = 'block';
+    
+    document.getElementById('ocDate').value = new Date().toISOString().split('T')[0];
+    document.getElementById('ocMsg').style.color = "blue";
+    document.getElementById('ocMsg').innerText = "⏳ 正在讀取未結帳訂單...";
+    document.getElementById('ocList').innerHTML = "";
+    document.getElementById('ocSearchInput').value = ""; 
+    
+    // 初始化統計數字
+    document.getElementById('countAll').innerText = "0";
+    document.getElementById('countChecked').innerText = "0";
+    document.getElementById('displaySelected').innerText = "無";
+    
+    google.script.run.withSuccessHandler(res => {
+      document.getElementById('ocMsg').innerText = "";
+      if (!res || res.length === 0) {
+        document.getElementById('countAll').innerText = "0";
+        document.getElementById('ocList').innerHTML = '<div style="color: #999; font-size: 12px;">目前無待結帳資料</div>';
+        return;
+      }
+      
+      document.getElementById('countAll').innerText = res.length;
+      const listDiv = document.getElementById('ocList');
+      
+      // 套用原始的 checkbox-item 樣式
+      listDiv.innerHTML = res.map(id => 
+        `<div class="checkbox-item oc-list-item">
+           <input type="checkbox" name="ocId" value="${id}" onchange="updateOcCount()"> 
+           <span class="oc-label item-label" style="cursor: pointer;" onclick="this.previousElementSibling.click()">${id}</span>
+         </div>`
+      ).join('');
+      
+    }).withFailureHandler(err => {
+      document.getElementById('ocMsg').style.color = "red";
+      document.getElementById('ocMsg').innerText = "❌ 讀取失敗：" + err.message;
+    }).getOrderClosingData();
+  }
+
+  // 搜尋與過濾函數
+  function filterOcList() {
+    const searchTerm = document.getElementById('ocSearchInput').value.toLowerCase(); 
+    const items = document.querySelectorAll('.oc-list-item'); 
+    
+    items.forEach(item => {
+      const label = item.querySelector('.oc-label').innerText.toLowerCase(); 
+      if (label.includes(searchTerm)) {
+        item.style.display = "flex"; 
+      } else {
+        item.style.display = "none";
+      }
+    });
+  }
+
+  // 全選 (只會勾選目前有顯示出來的項目)
+  function toggleAllOrders(checked) {
+    const items = document.querySelectorAll('.oc-list-item');
+    items.forEach(item => {
+      if (item.style.display !== "none") {
+        const checkbox = item.querySelector('input[name="ocId"]');
+        if (checkbox) checkbox.checked = checked;
+      }
+    });
+    updateOcCount();
+  }
+
+  // 更新即時統計資訊框 (你最喜歡的橘色方塊)
+  function updateOcCount() {
+    const checkboxes = document.querySelectorAll('input[name="ocId"]:checked');
+    const selectedIds = Array.from(checkboxes).map(cb => cb.value);
+    
+    document.getElementById('countChecked').innerText = selectedIds.length;
+    document.getElementById('displaySelected').innerText = selectedIds.length > 0 ? selectedIds.join(', ') : '無';
+  }
+
+  // 執行結帳寫入
+  function submitOrderClosing() {
+    const checkboxes = document.querySelectorAll('input[name="ocId"]:checked');
+    const selectedNos = Array.from(checkboxes).map(cb => cb.value);
+
+    const date = document.getElementById('ocDate').value;
+    const btn = document.getElementById('ocBtnSub');
+    const msg = document.getElementById('ocMsg');
+
+    if (selectedNos.length === 0 || !date) return alert("請勾選訂單編號並填寫結帳日！");
+    
+    btn.disabled = true;
+    msg.style.color = "blue";
+    msg.innerText = "⏳ 正在寫入試算表...";
+
+    google.script.run.withSuccessHandler(res => {
+      msg.style.color = "green";
+      msg.innerText = res + " 準備隱藏已結帳項目...";
+      
+      google.script.run.withSuccessHandler(() => {
+        setTimeout(() => {
+          btn.disabled = false;
+          google.script.host.close();
+        }, 1500);
+      }).hideRowsWithDataInAD('訂單登錄');
+      
+    }).withFailureHandler(err => {
+      msg.style.color = "red";
+      msg.innerText = "❌ " + err.message;
+      btn.disabled = false;
+    }).processOrderClosingUpdate(selectedNos, date);
+  }
+</script>

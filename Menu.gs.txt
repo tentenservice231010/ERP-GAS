@@ -1,0 +1,26 @@
+// ==========================================
+// 核心設定與選單建立 (雙選單設計)
+// ==========================================
+
+function onOpen() {
+  
+  const ui = SpreadsheetApp.getUi();
+
+  // --- 第一個選單：負責畫面檢視與報表匯出 ---
+  ui.createMenu('👁️ 篩選檢視')
+    .addItem('🔍 條件篩選顯示', 'showSearchDialog')
+    .addSeparator()
+    .addItem('👁️ 恢復原始狀態', 'hideRowsWithDataInAD_SuperFast')
+    .addSeparator()
+    .addItem('👁️ 隱藏完成狀態', 'hideRowsWithDataInAD')
+    .addToUi();
+
+  // --- 第二個選單：負責資料的新增與更新操作 ---
+  ui.createMenu('📝 進出管理')
+    .addItem('📝 訂單管理系統', 'showAddOrderDialog')
+    .addSeparator()
+    .addItem('📦 訂貨管理系統', 'showPurchaseManagerDialog')    
+    .addSeparator()
+    .addItem('📄 匯出目前分頁', 'showPdfSettingsDialog')
+    .addToUi();
+}

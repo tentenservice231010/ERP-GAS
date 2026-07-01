@@ -1,0 +1,60 @@
+<div id="main-form" style="display:none;">
+  <div class="back-btn" onclick="navToMenu()">🔙 返回主選單</div>
+
+  <div class="layout-container">
+    <div class="left-panel">
+      
+      <div class="section">
+        <h4 id="main-form-title">🏢 訂貨基本資料</h4>
+        <div class="row">
+
+          <div class="col">
+            <label>選擇廠商</label>
+            <select id="vendor" onchange="resetItems()"></select>
+          </div>
+
+          <div class="col">
+            <label>預計到貨日</label>
+            <input type="date" id="arrivalDate">
+          </div>
+          
+        </div>
+      </div>
+      
+      <div class="section">
+        <h4>📦 訂購商品清單</h4>
+        <div id="items-container"></div>
+        <button class="btn-add" id="btnAddItem" onclick="addItemRow()">➕ 新增品項</button>
+      </div>
+      
+      <div class="section" style="background: #e3f2fd; border: 1px solid #90caf9;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <h4 style="margin: 0; border: none; color: #1565C0;">💰 總金額</h4>
+          <div id="totalCost" style="font-size: 24px; font-weight: bold; color: #d32f2f;">NT$ 0</div>
+        </div>
+      </div>
+      
+      <button class="submit" id="btnSub" onclick="submitPurchase()">💾 送出訂貨單</button>
+      <div id="msg" style="text-align: center; margin-top: 10px; font-weight: bold;"></div>
+    </div>
+
+    <div class="right-panel">
+      <h4>📦 目前庫存</h4>
+      <table class="stock-table">
+        <thead>
+          <tr>
+            <th>名稱</th>
+            <th>規格</th>
+            <th>包裝</th>
+            <th id="th-extra">效期/貨號</th>
+            <th>原量</th>
+            <th>新量</th>
+          </tr>
+        </thead>
+        <tbody id="stock-tbody">
+          <tr><td colspan="6" style="text-align: center; color: #888;">請先選擇廠商</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

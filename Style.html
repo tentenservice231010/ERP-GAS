@@ -1,0 +1,350 @@
+<style>
+  /* =========================================
+     1. 全域與基礎設定 (Global)
+     ========================================= */
+
+  body { 
+    font-family: sans-serif; 
+    padding: 15px; 
+    background: #f4f6f9; 
+    color: #333; 
+    font-size: 13px;
+  }
+
+  /* =========================================
+     2. 表單區塊與標題 (Sections & Headers)
+     ========================================= */
+
+  .section { 
+    background: white; 
+    padding: 15px; 
+    border-radius: 8px; 
+    margin-bottom: 20px; /* ✨ 微調加大：讓 UI 區塊間產生一行空白的視覺感 */
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1); 
+  }
+
+  h4 { 
+    margin: 0 0 10px 0; 
+    color: #1976D2; 
+    border-bottom: 2px solid #e3f2fd; 
+    padding-bottom: 5px; 
+  }
+
+  /* =========================================
+     3. 網格與排版 (Grids & Rows)
+     ========================================= */
+
+  .row { 
+    display: flex; 
+    gap: 10px; 
+    margin-bottom: 10px; 
+    align-items: flex-start; 
+  }
+  
+  .col { 
+    flex: 1; 
+  }
+
+  /* =========================================
+     4. 輸入框與表單元件 (Inputs & Selects)
+     ========================================= */
+
+  label { 
+    display: flex; 
+    align-items: center; 
+    gap: 6px; 
+    font-weight: bold; 
+    margin-bottom: 4px; 
+    color: #555; 
+    font-size: 11px; 
+    cursor: pointer; 
+  }
+  
+  input[type="checkbox"] { 
+    width: auto !important; 
+    margin: 0; 
+    cursor: pointer; 
+  }
+  
+  input:not([type="checkbox"]), select { 
+    width: 100%; 
+    height: 34px; 
+    padding: 7px; 
+    border: 1px solid #ccc; 
+    border-radius: 4px; 
+    box-sizing: border-box; 
+  }
+  
+  .p-info { 
+    width: 100%; 
+    height: 34px; 
+    padding: 7px 0; 
+    background: transparent; 
+    border: none; 
+    box-sizing: border-box; 
+    line-height: 18px; 
+    color: #1976D2; 
+    font-weight: bold; 
+  }
+
+  /* =========================================
+     5. 商品品項動態列 (Item Rows)
+     ========================================= */
+
+  .item-row { 
+    background: #f9f9f9; 
+    padding: 10px; 
+    border-radius: 4px; 
+    border-left: 4px solid #4CAF50; 
+    margin-bottom: 12px; 
+    position: relative;
+  }
+  
+  .item-grid-top { 
+    display: grid; 
+    grid-template-columns: 1fr 110px 110px; 
+    gap: 8px; 
+    align-items: end; 
+    margin-bottom: 8px; 
+  }
+  
+  .item-grid-bottom { 
+    display: grid; 
+    grid-template-columns: 0.8fr 0.8fr 0.8fr 0.8fr 1fr 1fr 1.5fr 40px; 
+    gap: 8px; 
+    align-items: end; 
+  }
+
+  /* =========================================
+     6. 按鈕樣式 (Buttons)
+     ========================================= */
+
+  .btn-add { 
+    background: #4CAF50; 
+    color: white; 
+    border: none; 
+    padding: 8px 15px; 
+    cursor: pointer; 
+    border-radius: 4px; 
+    margin: 5px 0; 
+  }
+  
+  .btn-remove { 
+    background: #f44336; 
+    color: white; 
+    border: none; 
+    border-radius: 4px; 
+    cursor: pointer; 
+    height: 32px; 
+    width: 32px;
+  }
+  
+  .submit { 
+    width: 100%; 
+    padding: 12px; 
+    background: #1976D2; 
+    color: white; 
+    border: none; 
+    border-radius: 4px; 
+    font-size: 16px; 
+    cursor: pointer; 
+    margin-top: 10px;
+  }
+
+  .back-btn { 
+    font-size: 14px; 
+    color: #555; 
+    cursor: pointer; 
+    display: inline-block; 
+    margin-bottom: 15px; 
+    font-weight: bold; 
+    padding: 6px 12px; 
+    background: #e0e0e0; 
+    border-radius: 4px; 
+  }
+  
+  .back-btn:hover { 
+    background: #ccc; 
+  }
+  
+  .menu-btn { 
+    width: 100%; 
+    padding: 20px; 
+    color: white; 
+    border: none; 
+    border-radius: 8px; 
+    font-size: 18px; 
+    cursor: pointer; 
+    margin-bottom: 20px; /* ✨ 微調加大：讓主選單的三顆大按鈕中間距變寬 */
+    font-weight: bold; 
+    box-shadow: 0 2px 4px rgba(0,0,0,0.2); 
+    transition: 0.2s;
+  }
+  
+  .menu-btn:hover { 
+    transform: translateY(-2px); 
+  }
+
+  /* =========================================
+     7. 刪除與修改表單專用 (Delete & Modify specific)
+     ========================================= */
+
+  .checkbox-container { 
+    background: white; 
+    border: 1px solid #ccc; 
+    border-radius: 4px; 
+    max-height: 350px; 
+    overflow-y: auto; 
+    padding: 10px; 
+    margin-top: 5px; 
+  }
+  
+  .checkbox-item { 
+    display: flex; 
+    align-items: center; 
+    margin-bottom: 8px; 
+    font-size: 14px; 
+  }
+  
+  .checkbox-item input { 
+    margin-right: 10px; 
+    width: 18px; 
+    height: 18px; 
+    cursor: pointer; 
+  }
+  
+  .select-all { 
+    font-size: 13px; 
+    color: #1976D2; 
+    cursor: pointer; 
+    text-decoration: underline; 
+    margin-bottom: 5px; 
+    display: inline-block; 
+    font-weight: bold; 
+  }
+  
+  /* =========================================
+     8. 其他輔助樣式 (Misc)
+     ========================================= */
+
+  .pay-input { 
+    display: none; 
+    margin-top: 5px; 
+  }
+  
+  #loading { 
+    text-align: center; 
+    padding: 30px; 
+    font-weight: bold; 
+  }
+
+  /* =========================================
+     9. 更新完成日期
+     ========================================= */
+     
+  #order-closing-form .form-group {
+    margin-bottom: 15px;
+  }
+
+  #order-closing-form label { 
+    isplay: block;
+    font-weight: bold;
+    margin-bottom: 5px;
+  }
+
+  #order-closing-form input[type="date"], #order-closing-form input[type="text"] {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    box-sizing: border-box;
+  }
+  
+  #order-closing-form .checkbox-container {
+    background: white;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    max-height: 160px;
+    overflow-y: auto;
+    padding: 10px;
+    margin-top: 5px;
+  }
+
+  #order-closing-form .checkbox-item {
+    display: flex;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 14px;
+    width: 100%;
+    box-sizing: border-box;
+    padding-right: 5px;
+  }
+
+  #order-closing-form .checkbox-item input {
+    margin-right: 10px;
+    width: 18px;
+    height: 18px;
+  }
+  
+  #order-closing-form .order-info-box {
+    background: #fff3e0;
+    border: 1px solid #ffb74d;
+    border-radius: 4px;
+    padding: 10px;
+    margin-top: 10px;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  #order-closing-form .order-info-box b {
+    color: #e65100;
+  }
+
+  #order-closing-form .selected-list {
+    color: #555;
+    word-break: break-all;
+    font-size: 12px;
+  }
+
+  #order-closing-form .list-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 5px;
+  }
+
+  #order-closing-form .search-input {
+    width: 150px !important;
+    padding: 5px 8px !important;
+    font-size: 13px;
+  }
+
+  #order-closing-form .select-all {
+    font-size: 12px;
+    color: #2196F3;
+    cursor: pointer;
+    text-decoration: underline;
+    margin-bottom: 5px;
+    display: inline-block;
+  }
+  
+  #order-closing-form .back-btn {
+    font-size: 14px;
+    color: #1976D2;
+    cursor: pointer;
+    text-decoration: underline;
+    display: inline-block;
+    margin-bottom: 15px;
+    font-weight: bold;
+  }
+
+  #order-closing-form .back-btn:hover {
+    color: #0d47a1;
+  }
+
+  #order-closing-form hr {
+    margin: 15px 0;
+    border: 0;
+    border-top: 1px solid #ddd;
+  }
+</style>

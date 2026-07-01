@@ -1,0 +1,34 @@
+<script>
+  function submitDeletePurchase() {
+    const vendor = document.getElementById('deleteVendorSel').value;
+    const msg = document.getElementById('deleteMsg');
+    
+    if (!vendor) {
+      msg.style.color = "red";
+      msg.innerText = "⚠️ 請先選擇廠商！";
+      return;
+    }
+
+    // 🛑 防呆機制：跳出確認視窗，要求使用者確認
+    const confirmDelete = confirm(`⚠️ 警告！\n\n您確定要從資料庫中「永久刪除」【${vendor}】的所有待補貨資料嗎？\n(此動作執行後無法復原)`);
+    
+    if (!confirmDelete) return; 
+
+    msg.style.color = "blue";
+    msg.innerText = "⏳ 正在從資料庫中刪除資料，請稍候...";
+
+    google.script.run.withSuccessHandler(res => {
+      if (res.success) {
+        msg.style.color = "green";
+        msg.innerText = res.message;
+        setTimeout(() => google.script.host.close(), 1500);
+      } else {
+        msg.style.color = "red";
+        msg.innerText = "⚠️ " + res.message;
+      }
+    }).withFailureHandler(err => {
+      msg.style.color = "red";
+      msg.innerText = "❌ 發生錯誤：" + err.message;
+    }).deletePendingPurchaseOrders(vendor); // 👈 呼叫後端 API
+  }
+</script>

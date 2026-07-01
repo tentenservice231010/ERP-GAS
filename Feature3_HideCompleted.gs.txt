@@ -1,0 +1,88 @@
+// ==========================================
+// 隱藏目前顯示中的已完成列
+// ==========================================
+
+function hideRowsWithDataInAD(targetSheetName) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ssId = ss.getId();
+  
+  // 【關鍵修改】如果 UI 有傳入 targetSheetName 就抓指定的，否則預設抓當前畫面
+  let sheet;
+  if (targetSheetName) {
+    sheet = ss.getSheetByName(targetSheetName);
+  } else {
+    sheet = ss.getActiveSheet(); 
+  }
+  
+  // 防呆：如果找不到該分頁就不往下執行
+  if (!sheet) {
+    console.warn("找不到指定的工作表: " + targetSheetName);
+    return;
+  }
+
+  const sheetName = sheet.getName();
+  const sheetId = sheet.getSheetId();  
+  let startRow;
+  let checkColIdx; 
+
+  if (sheetName === '訂單登錄') {
+    startRow = 11;
+    checkColIdx = 29; 
+  } else if (sheetName === '進銷存貨') {
+    startRow = 5;
+    checkColIdx = 12; 
+  } else {
+    ss.toast(`⚠️ '${sheetName}' 分頁目前不支援此功能。`);
+    return;
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < startRow) return;
+
+  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, 30).getValues();
+  const spreadsheet = Sheets.Spreadsheets.get(ssId, {
+    ranges: [`'${sheetName}'!A${startRow}:A${lastRow}`],
+    fields: "sheets(data(rowMetadata(hiddenByUser)))"
+  });
+
+  const rowMetadata = spreadsheet.sheets[0].data[0].rowMetadata;
+  let hideCount = 0;
+  let requests = [];
+
+  for (let i = 0; i < data.length; i++) {
+    const isDone = data[i][checkColIdx] !== ""; 
+    const isANotEmpty = data[i][0] !== "";    
+    
+    // 檢查該列是否目前是顯示狀態
+    const isCurrentlyVisible = !rowMetadata[i] || !rowMetadata[i].hiddenByUser;
+
+    if (isDone && isCurrentlyVisible) {
+      if (isANotEmpty) hideCount++;
+      
+      requests.push({
+        updateDimensionProperties: {
+          range: { 
+            sheetId: sheetId, 
+            dimension: "ROWS", 
+            startIndex: (startRow - 1) + i, 
+            endIndex: startRow + i 
+          },
+          properties: { hiddenByUser: true },
+          fields: "hiddenByUser"
+        }
+      });
+    }
+  }
+
+  if (requests.length > 0) {
+    try {
+      Sheets.Spreadsheets.batchUpdate({ requests: requests }, ssId);
+      ss.toast(`✅ ${sheetName} 操作完成，新隱藏了 ${hideCount} 筆已結案訂單。`);
+    } catch (e) {
+      ss.toast("❌ 執行失敗，請檢查 Sheets API 是否啟用。");
+    }
+  } else {
+      // 雖然背景默默執行，但還是可以保留 Toast 讓使用者知道沒事做
+      ss.toast(`ℹ️ 目前 ${sheetName} 沒有新的已結案項目需要隱藏。`);
+  }
+}

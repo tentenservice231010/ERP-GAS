@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('Pur_Style'); ?>
+</head>
+<body>
+  <div id="loading" style="display:none;">⌛ 系統載入中，請稍候...</div>
+  
+  <div id="landingMenu" style="max-width: 400px; margin: 30px auto; text-align: center;">
+    <button class="menu-btn" style="background:#4CAF50;" onclick="navToAdd()">➕ 新增訂貨商品</button>
+    <button class="menu-btn" style="background:#FF9800;" onclick="navToModify()">✏️ 修改訂貨商品</button>
+    <button class="menu-btn" style="background:#9C27B0;" onclick="navToUpdateShipNo()">🚚 更新寄送貨號</button>
+    <button class="menu-btn" style="background:#f44336;" onclick="navToDelete()">🗑️ 刪除訂貨商品</button>
+    <button class="menu-btn" style="background:#2196F3;" onclick="navToClosing()">📅 更新結帳日期</button>
+  </div>
+  
+  <?!= include('Pur_Form_Main'); ?>
+  <?!= include('Pur_Form_Modify'); ?>
+  <?!= include('Pur_Form_UpdateShipNo'); ?>
+  <?!= include('Pur_Form_Delete'); ?>
+  <?!= include('Pur_Form_Closing'); ?>
+
+  <?!= include('Pur_Script_Global'); ?> 
+  <?!= include('Pur_Script_Form'); ?>   
+  <?!= include('Pur_Script_UpdateShipNo'); ?>
+  <?!= include('Pur_Script_Delete'); ?> 
+  <?!= include('Pur_Script_Closing'); ?>
+</body>
+</html>

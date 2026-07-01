@@ -1,0 +1,28 @@
+function checkVstackBlank() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('進貨單據');
+  if (!sheet) return;
+
+  const startRow = 5;
+  const endRow = 15;
+  const numRows = endRow - startRow + 1;
+  const data = sheet.getRange(startRow, 3, numRows, 1).getValues();
+
+  for (let i = 0; i < data.length; i++) {
+    const rowNum = i + startRow;
+    const cellValue = data[i][0];
+    const targetRange = sheet.getRange(rowNum, 2, 1, 11); // B 到 L 欄
+
+    if (cellValue === "以下空白") {
+      if (rowNum > startRow) {
+        targetRange.setBorder(true, null, null, null, null, null, "black", SpreadsheetApp.BorderStyle.DASHED);
+      }
+      const remainingRows = endRow - rowNum + 1;
+      const belowRange = sheet.getRange(rowNum, 2, remainingRows, 11);
+      belowRange.setBorder(null, null, null, null, true, true, "white", SpreadsheetApp.BorderStyle.SOLID);
+      break;
+    } else {
+      targetRange.setBorder(true, null, null, null, true, true, "black", SpreadsheetApp.BorderStyle.SOLID);
+    }
+  }
+}
